@@ -45,6 +45,30 @@ describe("collectHealth", () => {
     store.close();
   });
 
+  it("reports process memory breakdown (rss, heap, external) in Процесс", async () => {
+    const store = new CandidateStore(":memory:");
+    const mib = (n: number) => n * 1024 * 1024;
+    const report = await collectHealth(store, {
+      pingFn: okPing,
+      fetchFn: okFetch,
+      nextRun,
+      uptimeSec: () => 3661,
+      memoryUsage: () => ({
+        rss: mib(135),
+        heapTotal: mib(48),
+        heapUsed: mib(21),
+        external: mib(14),
+        arrayBuffers: mib(6),
+      }),
+    });
+
+    const proc = report.checks.find((c) => c.name === "Процесс")!;
+    expect(proc.ok).toBe(true);
+    expect(proc.detail).toContain("аптайм 1ч 1м");
+    expect(proc.detail).toContain("память 135 МБ (куча 21/48 МБ, вне кучи 14 МБ)");
+    store.close();
+  });
+
   it("is unhealthy when the provider ping fails", async () => {
     const store = new CandidateStore(":memory:");
     const report = await collectHealth(store, {
