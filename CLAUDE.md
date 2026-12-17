@@ -35,6 +35,7 @@ npm run fetch         # one-shot collection cycle from the shell, then exit
 npm run test:models   # probe which LLM providers are reachable from this host
 npm run backfill:channel -- --dry-run   # announce back-catalogue in the channel
 
+npm run check         # ts + lint + fm:check + test — the CI gate before deploy; done = exit 0
 npm test              # vitest run — full suite; network mocked, no API keys needed
 npm run test:watch    # vitest watch mode
 npx vitest run tests/store.test.ts       # single test file
@@ -233,7 +234,8 @@ SSH to the VDS, `git reset --hard origin/main`, `npm ci --omit=dev`, restart the
 `blog-newsbot` systemd unit. It is a **git-pull deploy on purpose** — the
 production `.env.production` and the SQLite ledger live inside the deploy dir and
 must never be wiped; and the VDS installs **runtime deps only** (the full dev
-toolchain OOMs the small box). Lint/tests run on the GitHub runner, not the VDS.
+toolchain OOMs the small box). Type check, lint, format and tests run in the `check` job on the GitHub
+runner (`npm run check`), and `deploy` needs it; not on the VDS.
 Details and rollback: `deploy/RUNBOOK.md` and `deploy/DEPLOY.md`.
 
 ## Design docs
