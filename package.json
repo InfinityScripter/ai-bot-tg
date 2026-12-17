@@ -18,6 +18,7 @@
     "lint:fix": "eslint --fix \"{src,tests,evals,scripts}/**/*.ts\"",
     "fm:check": "prettier --check \"{src,tests,evals,scripts}/**/*.ts\"",
     "fm:fix": "prettier --write \"{src,tests,evals,scripts}/**/*.ts\"",
+    "check": "npm run ts && npm run lint && npm run fm:check && npm test",
     "fetch": "tsx src/cli/runCollection.ts",
     "digest:post": "tsx src/cli/runDigestPost.ts",
     "digest:dry-run": "tsx scripts/channelDigestDryRun.ts",

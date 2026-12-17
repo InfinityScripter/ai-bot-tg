@@ -1,3 +1,4 @@
+import { tmpdir } from "node:os";
 import { rmSync } from "node:fs";
 import { randomUUID } from "node:crypto";
 import { it, vi, expect, afterEach } from "vitest";
@@ -28,7 +29,7 @@ const snapshot = (events = [event]) => ({
 afterEach(() => vi.unstubAllGlobals());
 
 it("baselines all history without posting then publishes new events oldest first and dedups across restart", async () => {
-  const path = `/private/tmp/whenreset-test-${randomUUID()}.db`;
+  const path = `${tmpdir()}/whenreset-test-${randomUUID()}.db`;
   let store = new CandidateStore(path);
   const processed: string[] = [];
   const process = vi.fn(async (candidate: { id: number; dedupKey: string }) => {
