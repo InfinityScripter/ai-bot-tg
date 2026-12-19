@@ -27,6 +27,9 @@ export interface ProviderSpec {
 
 /** What a feature asks a model for: prompts + sampling caps + refusal label. */
 export interface ChatJsonRequest {
+  onUsage?: (input: number | undefined, output: number | undefined) => void;
+  signal?: AbortSignal;
+  maxRetries?: number;
   system: string;
   user: string;
   /** Max output tokens (required — the Anthropic API demands an explicit cap). */

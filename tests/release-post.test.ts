@@ -85,6 +85,18 @@ describe("release extraction", () => {
     expect(preview).toContain("6.1 Sol");
   });
 
+  it("previews the model name without promising an undated changelog card", async () => {
+    const store = new CandidateStore(":memory:");
+    const { id, candidate } = extracted(store);
+    rewriteToPost.mockResolvedValueOnce(POST);
+    extractRelease.mockResolvedValueOnce({ ...CARD, releasedAt: null });
+    const preview = await runExtraction(store, id, ITEM, candidate, "OpenRouter / luna");
+    expect(preview).toContain("6.1 Sol");
+    expect(preview).toContain("Дата не указана");
+    expect(store.getRelease(store.get(id)!)?.release?.releasedAt).toBeNull();
+    store.close();
+  });
+
   it("keeps the post when changelog extraction fails", async () => {
     const store = new CandidateStore(":memory:");
     const { id, candidate } = extracted(store);
@@ -118,6 +130,12 @@ describe("release publish", () => {
     expect(result.warning).toBeUndefined();
     expect(result.extracted.crossPost?.linkFor("p1")).toMatch(/\/post\/p1$/);
     expect(store.get(id)!.state).toBe(CandidateState.Published);
+  });
+
+  it("never tries to send an undated card to the changelog", async () => {
+    const { result } = await publishWith({ ...CARD, releasedAt: null });
+    expect(publishRelease).not.toHaveBeenCalled();
+    expect(result.warning).toContain("дат");
   });
 
   it("stays published with a warning when the changelog card fails", async () => {

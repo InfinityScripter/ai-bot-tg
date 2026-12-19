@@ -1,4 +1,5 @@
 import { MODEL_TAG_LIST } from "./tagVocabulary.js";
+import { additionalSourceContext } from "./sourceMaterials.js";
 
 import type { FeedItem } from "../types.js";
 import type { RecentPost } from "../blog/index.js";
@@ -178,6 +179,8 @@ export function buildRewriteUserContent(item: FeedItem): string {
     originalUrl: item.url,
     title: item.title,
     fullAvailableText: item.snippet || "(нет текста)",
+    relatedSources: additionalSourceContext(item.relatedSources, 2000),
+    sourceLinks: item.externalUrls ?? [],
     bodyImageUrls: bodyImages,
   };
   const encoded = JSON.stringify(source, null, 2)
@@ -188,8 +191,9 @@ export function buildRewriteUserContent(item: FeedItem): string {
 
 export function buildRelevanceUserContent(item: FeedItem): string {
   const snippet = item.snippet.slice(0, 300);
+  const related = additionalSourceContext(item.relatedSources, 300);
   return `Заголовок: ${item.title}
-Описание: ${snippet || "(нет описания)"}`;
+Описание: ${snippet || "(нет описания)"}${related.length ? `\nДополнительные источники: ${JSON.stringify(related)}` : ""}`;
 }
 
 /**
@@ -213,7 +217,7 @@ Return STRICTLY a valid JSON object (and nothing else) with these fields:
   "vendor": "the company/lab that released it (e.g. OpenAI, Anthropic, Google DeepMind)",
   "model": "the model family/name (e.g. GPT, Claude, Gemini)",
   "version": "the specific version/variant (e.g. 5, 4.5 Sonnet, 2.5 Flash)",
-  "releasedAt": "the release date as an ISO string (YYYY-MM-DD) IF the source states it, else use today's date only if the source says it launched today, otherwise a best ISO the source supports",
+  "releasedAt": <exact YYYY-MM-DD string explicitly stated for the launch, or null; never infer from "today" or publication time>,
   "sourceUrl": "the original article URL, copied verbatim",
   "contextTokens": <context window in tokens as a number, or null if not stated>,
   "priceIn": <input price in USD per 1M tokens as a number, or null if not stated>,
@@ -228,10 +232,7 @@ many announcements, a research paper), set "model" and "version" to null.
 Do not invent facts absent from the input. No text before or after the JSON.`;
 
 export function buildReleaseUserContent(item: FeedItem): string {
-  return `Source: ${item.feedTitle || "unknown"}
-Original link: ${item.url}
-Title: ${item.title}
-Snippet: ${item.snippet || "(no description)"}`;
+  return buildRewriteUserContent(item);
 }
 
 /**

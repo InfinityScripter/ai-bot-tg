@@ -1,10 +1,11 @@
 import { completeChatJson } from "./chatCompletion.js";
 import { resolveActiveProvider } from "./providers.js";
 import { ProviderName, CandidateKind } from "../enums.js";
+import { additionalSourceContext } from "./sourceMaterials.js";
 import { VENDOR_MARKERS, RELEASE_MARKERS } from "./releaseMarkers.js";
 
+import type { FeedItem } from "../types.js";
 import type { CandidateStore } from "../store/index.js";
-import type { FeedItem, ReleaseResult } from "../types.js";
 
 /**
  * True when a feed item looks like an AI-model release announcement: a release
@@ -15,7 +16,10 @@ import type { FeedItem, ReleaseResult } from "../types.js";
  * final call.
  */
 export function isReleaseItem(item: FeedItem): boolean {
-  const hay = `${item.title} ${item.snippet}`.toLowerCase();
+  const hay = [item, ...(item.relatedSources ?? [])]
+    .map((source) => `${source.title} ${source.snippet}`)
+    .join("\n")
+    .toLowerCase();
   const hasRelease = RELEASE_MARKERS.some((m) => hay.includes(m));
   const hasVendor = VENDOR_MARKERS.some((m) => hay.includes(m));
   return hasRelease && hasVendor;
@@ -50,6 +54,7 @@ export function buildConfirmReleaseUserContent(item: FeedItem): string {
     source: item.feedTitle,
     title: item.title,
     snippet: item.snippet.slice(0, SNIPPET_MAX),
+    relatedSources: additionalSourceContext(item.relatedSources, SNIPPET_MAX),
   });
 }
 
@@ -84,16 +89,7 @@ export async function confirmRelease(
   }
 }
 
-/**
- * Identity of a model release across sources: vendor plus model and version,
- * lowercased with punctuation and spaces dropped. Outlets split the name
- * differently ("GPT" + "6.1 Sol" vs "GPT-6.1" + "Sol"), and both give
- * "openai|gpt61sol".
- */
-export function releaseKey(release: Pick<ReleaseResult, "vendor" | "model" | "version">): string {
-  const norm = (value: string) => value.toLowerCase().replace(/[^\p{L}\p{N}]+/gu, "");
-  return `${norm(release.vendor)}|${norm(`${release.model}${release.version}`)}`;
-}
+export { releaseKey } from "./releaseIdentity.js";
 
 /** Kind for a fresh item: release only when markers hit AND the model confirms. */
 export async function detectKind(item: FeedItem, store: CandidateStore): Promise<CandidateKind> {

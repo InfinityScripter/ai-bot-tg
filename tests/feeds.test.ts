@@ -3,6 +3,10 @@ import { it, vi, expect, describe, afterEach } from "vitest";
 // Mock rss-parser: the default export is a Parser class whose instances expose
 // parseURL. We control parseURL per-test via the shared mock below.
 const parseURL = vi.fn();
+const fetchSocialSources = vi.fn(async () => [] as import("../src/types.js").FeedItem[]);
+vi.mock("../src/socialSources/fetchSocialSources.js", () => ({
+  fetchSocialSources: () => fetchSocialSources(),
+}));
 vi.mock("rss-parser", () => ({
   default: class {
     parseURL = parseURL;
@@ -14,9 +18,30 @@ const { fetchAllFeeds } = await import("../src/feeds/index.js");
 
 afterEach(() => {
   parseURL.mockReset();
+  fetchSocialSources.mockReset();
+  fetchSocialSources.mockResolvedValue([]);
 });
 
 describe("fetchAllFeeds", () => {
+  it("includes social sources for the regular sweep and leaves explicit RSS lists isolated", async () => {
+    parseURL.mockResolvedValue({ title: "RSS", items: [] });
+    const item = {
+      dedupKey: "x:123",
+      url: "https://x.com/ollama/status/123",
+      title: "Model available locally",
+      snippet: "Local usage",
+      feedTitle: "X · @ollama",
+      imageUrl: null,
+      imageUrls: [],
+      publishedAt: Date.now(),
+    };
+    fetchSocialSources.mockResolvedValue([item]);
+    expect(await fetchAllFeeds()).toEqual([item]);
+    expect(fetchSocialSources).toHaveBeenCalledTimes(1);
+    fetchSocialSources.mockClear();
+    expect(await fetchAllFeeds(["https://feed.one/rss"])).toEqual([]);
+    expect(fetchSocialSources).not.toHaveBeenCalled();
+  });
   it("normalizes items: dedupKey, title, snippet, feedTitle", async () => {
     parseURL.mockResolvedValueOnce({
       title: "My Feed",

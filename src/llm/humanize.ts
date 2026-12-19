@@ -55,10 +55,12 @@ function keepOriginal(text: string, reason: string): string {
   return text;
 }
 
-async function callHemmingway(apiKey: string, text: string): Promise<string> {
+async function callHemmingway(apiKey: string, text: string, signal?: AbortSignal): Promise<string> {
   const response = await fetch(`${HEMMINGWAY_API}/chat/completions`, {
     method: "POST",
-    signal: AbortSignal.timeout(TIMEOUT_MS),
+    signal: signal
+      ? AbortSignal.any([signal, AbortSignal.timeout(TIMEOUT_MS)])
+      : AbortSignal.timeout(TIMEOUT_MS),
     headers: { "Content-Type": "application/json", Authorization: `Bearer ${apiKey}` },
     body: JSON.stringify({
       model: "hemmingway-27b",
@@ -83,13 +85,13 @@ async function callHemmingway(apiKey: string, text: string): Promise<string> {
 }
 
 /** Returns the humanized text, or the original when the pass is off or unusable. */
-export async function humanizeText(text: string): Promise<string> {
+export async function humanizeText(text: string, signal?: AbortSignal): Promise<string> {
   const apiKey = CONFIG.HEMMINGWAY_API_KEY;
   const original = text.trim();
   if (!apiKey || !original) return text;
   let rewritten: string;
   try {
-    rewritten = await callHemmingway(apiKey, original);
+    rewritten = await callHemmingway(apiKey, original, signal);
   } catch (err) {
     return keepOriginal(text, err instanceof Error ? err.message : String(err));
   }

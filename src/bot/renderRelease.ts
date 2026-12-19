@@ -26,7 +26,9 @@ function renderReleaseCard(candidate: Candidate, release: ReleaseResult): string
   return [
     `🚀 *${escapeMarkdown(`${release.vendor} ${release.model} ${release.version}`)}*`,
     "",
-    `📅 Дата: ${escapeMarkdown(release.releasedAt)}`,
+    release.releasedAt
+      ? `📅 Дата: ${escapeMarkdown(release.releasedAt)}`
+      : "📅 Дата не указана, пост выйдет без карточки changelog",
     `💲 Цена: in ${escapeMarkdown(fmtPrice(release.priceIn))} · out ${escapeMarkdown(
       fmtPrice(release.priceOut),
     )}`,

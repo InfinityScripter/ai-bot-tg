@@ -69,19 +69,10 @@ export function createHandlers(store: CandidateStore, bot: Bot) {
   }
 
   async function handleSkip(ctx: Context, id: number, candidate: Candidate): Promise<void> {
-    // Skippable while the owner is still deciding (raw / preview / failed /
-    // a post-crash row whose publish status is unknown).
-    const skippable: CandidateState[] = [
-      CandidateState.Collected,
-      CandidateState.PendingReview,
-      CandidateState.RewriteFailed,
-      CandidateState.NeedsVerification,
-    ];
-    if (!skippable.includes(candidate.state)) {
-      await ackSilently(ctx, { text: `Уже обработано (${candidate.state}).` });
+    if (!store.skipCandidate(id)) {
+      await ackSilently(ctx, { text: "Уже обработано или ожидает проверки выпуска." });
       return;
     }
-    store.setState(id, CandidateState.Skipped);
     await ackSilently(ctx, { text: "Пропущено." });
     await ctx.editMessageReplyMarkup().catch(logEditError("skip clear markup"));
     await ctx

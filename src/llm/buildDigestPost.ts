@@ -1,10 +1,12 @@
 import { CONFIG } from "../config.js";
-import { ProviderName } from "../enums.js";
 import { humanizeText } from "./humanize.js";
 import { completeChatJson } from "./chatCompletion.js";
 import { resolveActiveProvider } from "./providers.js";
+import { bindReferences } from "./editorialReferences.js";
+import { ProviderName, CandidateState } from "../enums.js";
 import { DigestPostSchema } from "../schemas/digestPostSchema.js";
-import { DIGEST_POST_SYSTEM_PROMPT, buildDigestPostUserContent } from "./digestPostPrompt.js";
+import { digestContext, type DigestSources } from "./digestPostPrompt.js";
+import { sameDigestFacts, checkDigestEvidence } from "./digestEvidence.js";
 
 import type { Candidate } from "../types.js";
 import type { CandidateStore } from "../store/index.js";
@@ -44,11 +46,15 @@ export function countDigestEntries(post: DigestPost): number {
  * with fewer than DIGEST_MIN_ITEMS surviving entries throws, so a degenerate
  * or heavily-hallucinated answer never publishes.
  */
-export function finalizeDigestPost(raw: string | null, allowedUrls: Set<string>): DigestPost {
+export function finalizeDigestPost(
+  raw: string | null,
+  allowedUrls: Set<string>,
+  sources?: DigestSources,
+): DigestPost {
   if (!raw) throw new Error("LLM не вернул JSON в ответе.");
   let candidate: unknown;
   try {
-    candidate = JSON.parse(raw);
+    candidate = sources ? bindReferences(raw, sources) : JSON.parse(raw);
   } catch {
     throw new Error("LLM вернул невалидный JSON.");
   }
@@ -56,8 +62,9 @@ export function finalizeDigestPost(raw: string | null, allowedUrls: Set<string>)
   if (!parsed.success) {
     throw new Error(`Ответ LLM не прошёл валидацию дайджеста: ${parsed.error.message}`);
   }
+  const remaining = new Set(allowedUrls);
   const keepAllowed = (entries: DigestEntry[]) =>
-    entries.filter((entry) => allowedUrls.has(entry.url));
+    entries.filter((entry) => remaining.delete(entry.url));
   const post: DigestPost = {
     ...parsed.data,
     title: parsed.data.title.slice(0, 100),
@@ -81,7 +88,7 @@ const PROSE_MAX = 500;
 const LINK_OR_HTML = /\]\(|<[a-z/!]|https?:\/\//i;
 
 /**
- * Humanizes one digest line. Intro and notes are inserted into the Markdown
+ * Humanizes one digest line. The intro is the summary and notes appear in the
  * body as-is (renderDigestMarkdown), so unlike the post body there is no
  * sanitizer after the pass: a reply that brings a link or HTML, or no longer
  * fits the schema limit, is refused and the model's own line stays. Newlines
@@ -90,7 +97,12 @@ const LINK_OR_HTML = /\]\(|<[a-z/!]|https?:\/\//i;
 async function humanizeLine(text: string): Promise<string> {
   const line = text.replace(/\s+/g, " ").trim();
   const humanized = (await humanizeText(line)).replace(/\s+/g, " ").trim();
-  return LINK_OR_HTML.test(humanized) || humanized.length > PROSE_MAX ? text : humanized;
+  return !humanized ||
+    LINK_OR_HTML.test(humanized) ||
+    humanized.length > PROSE_MAX ||
+    !sameDigestFacts(line, humanized)
+    ? text
+    : humanized;
 }
 
 /**
@@ -135,12 +147,61 @@ export async function buildDigestPost(
   if (provider === ProviderName.Mock) {
     return mockDigestPost(candidates);
   }
-  const raw = await completeChatJson(provider, model, {
-    system: DIGEST_POST_SYSTEM_PROMPT,
-    user: buildDigestPostUserContent(candidates),
-    maxTokens: CONFIG.REWRITE_MAX_TOKENS,
-    temperature: CONFIG.REWRITE_TEMPERATURE,
-    refusalLabel: "собирать дайджест-пост",
-  });
-  return humanizeDigest(finalizeDigestPost(raw, new Set(candidates.map((c) => c.sourceUrl))));
+  const experimental = CONFIG.DIGEST_EDITORIAL === "on";
+  if (experimental && provider === ProviderName.Codex) {
+    throw new Error("Для экспериментального выпуска нужен API с ограничением токенов и времени.");
+  }
+  const { items, user, system } = digestContext(
+    candidates,
+    store
+      .listRecentStories(3)
+      .filter(
+        (candidate) =>
+          candidate.state === CandidateState.Published && candidate.rewriteJson !== null,
+      ),
+    store.digestIssues.recent(),
+    experimental,
+  );
+  // Reserve 30 of the 120 seconds for the upstream finalist reader.
+  const signal = experimental ? AbortSignal.timeout(90_000) : undefined;
+  const started = Date.now();
+  const generate = (retry: boolean) =>
+    completeChatJson(provider, model, {
+      system: retry
+        ? `${
+            system
+          }\nRegenerate from the original sources. Use 3–7 distinct entries if supported, exact IDs, short claims, and avoid numbers unless quoted with the exact units. Check each attribution and all four arrays.`
+        : system,
+      user,
+      ...(signal && {
+        signal,
+        onUsage: (input: number | undefined, output: number | undefined) => {
+          console.log(
+            `[editorial] model=${model} items=${items.length} generationMs=${Date.now() - started} inputTokens=${input ?? "unknown"} outputTokens=${output ?? "unknown"}`,
+          );
+        },
+        maxRetries: 0,
+      }),
+      maxTokens: experimental
+        ? Math.min(4096, CONFIG.REWRITE_MAX_TOKENS)
+        : CONFIG.REWRITE_MAX_TOKENS,
+      temperature: retry ? 0 : CONFIG.REWRITE_TEMPERATURE,
+      refusalLabel: "собирать дайджест-пост",
+    });
+  const urls = new Set(items.map((item) => item.url));
+  const verify = (raw: string | null) => {
+    const post = finalizeDigestPost(raw, urls, experimental ? items : undefined);
+    checkDigestEvidence(post, items, experimental);
+    return post;
+  };
+  const raw = await generate(false);
+  if (!experimental) return humanizeDigest(verify(raw));
+  // No second stylistic rewrite: it can turn someone else's test into a first-person claim.
+  try {
+    return verify(raw);
+  } catch (error) {
+    if (signal?.aborted || CONFIG.LLM_MAX_RETRIES === 0) throw error;
+    console.warn("[editorial] invalid draft, regenerating once from sources");
+    return verify(await generate(true));
+  }
 }

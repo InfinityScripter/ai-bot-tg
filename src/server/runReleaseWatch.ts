@@ -1,6 +1,7 @@
 import { CONFIG } from "../config.js";
 import { CandidateKind } from "../enums.js";
 import { isReleaseItem, confirmRelease } from "../llm/index.js";
+import { mergeFeedStories } from "../feeds/mergeFeedStories.js";
 import { fetchAllFeeds, parseKeywords, curateForQueue } from "../feeds/index.js";
 
 import type { CandidateStore } from "../store/index.js";
@@ -56,7 +57,11 @@ export async function runReleaseWatch(
   const items = await fetchAllFeeds();
   const include = parseKeywords(CONFIG.FILTER_INCLUDE);
   const exclude = parseKeywords(CONFIG.FILTER_EXCLUDE);
-  const suspects = curateForQueue(items, include, exclude)
+  const suspects = curateForQueue(
+    mergeFeedStories(curateForQueue(items, include, exclude), store),
+    [],
+    [],
+  )
     .filter(
       (item) =>
         item.publishedAt !== null &&

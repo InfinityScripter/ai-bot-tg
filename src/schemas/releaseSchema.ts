@@ -12,11 +12,14 @@ import { z } from "zod";
  * source (never guess a number), so a null here means "unknown", not "zero".
  */
 export const ReleaseSchema = z.object({
-  vendor: z.string().min(1),
+  vendor: z.string().trim().min(1),
   model: z.string().min(1),
   version: z.string().min(1),
   /** ISO date the model was released, as reported by the source. */
-  releasedAt: z.string().min(1),
+  releasedAt: z
+    .union([z.string().date(), z.string().datetime({ offset: true })])
+    .nullable()
+    .catch(null),
   sourceUrl: z.string().min(1),
   /** Context window in tokens, or null when the source doesn't state it. */
   contextTokens: z.number().nullable(),

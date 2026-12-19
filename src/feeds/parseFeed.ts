@@ -3,6 +3,7 @@ import Parser from "rss-parser";
 import { collectImageUrls } from "./collectImages.js";
 import { ARTICLE_BODY_CHAR_LIMIT } from "./ingestArticle.js";
 import { truncate, stripHtml, dedupKeyFor } from "../utils.js";
+import { extractTrialLinks } from "../socialSources/extractTrialLinks.js";
 
 import type { RssItem } from "./types.js";
 import type { FeedItem } from "../types.js";
@@ -65,6 +66,9 @@ export function mapFeed(feed: Parser.Output<RssItem>): FeedItem[] {
       snippet,
       feedTitle,
       imageUrl,
+      externalUrls: extractTrialLinks(
+        item.contentEncoded || item.content || item.contentSnippet || "",
+      ),
       publishedAt,
       // Cover first, then every <img> in the article body (<content:encoded>).
       imageUrls: collectImageUrls(imageUrl, item.contentEncoded || item.content || ""),

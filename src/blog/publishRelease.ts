@@ -6,12 +6,13 @@ import type { ReleaseResult, CreateReleasePayload } from "../types.js";
 /**
  * Builds the /api/changelog/new body from an extracted release (the frozen §3
  * CreateReleasePayload). The five required fields are always present; the
- * optional numeric/date fields carry the extracted value THROUGH verbatim,
+ * optional numeric fields carry the extracted value THROUGH verbatim,
  * including null — a null price/context must stay null so the backend records
  * "unknown", never a fabricated 0. `verdict` is intentionally omitted: the bot
  * publishes a draft with no owner verdict (null on the backend).
  */
 export function toReleaseBody(release: ReleaseResult): CreateReleasePayload {
+  if (!release.releasedAt) throw new PublishError("Дата релиза не указана.", false);
   return {
     vendor: release.vendor,
     model: release.model,
@@ -48,6 +49,7 @@ export async function publishRelease(
   idempotencyKey?: string,
 ): Promise<string> {
   const url = `${CONFIG.BLOG_API_URL.replace(/\/$/, "")}/api/changelog/new`;
+  const body = JSON.stringify(toReleaseBody(release));
   const signal = AbortSignal.timeout(PUBLISH_TIMEOUT_MS);
   let response: Response;
   try {
@@ -59,7 +61,7 @@ export async function publishRelease(
         Authorization: `Bearer ${CONFIG.BOT_API_TOKEN}`,
         ...(idempotencyKey ? { "Idempotency-Key": idempotencyKey } : {}),
       },
-      body: JSON.stringify(toReleaseBody(release)),
+      body,
     });
   } catch (err) {
     // Any transport rejection may happen after the server accepted the body.

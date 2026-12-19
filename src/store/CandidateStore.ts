@@ -4,11 +4,15 @@ import Database from "better-sqlite3";
 
 import { CONFIG } from "../config.js";
 import { CandidateState } from "../enums.js";
+import * as stories from "./storySources.js";
 import * as settings from "./storeSettings.js";
 import { ChannelQueue } from "./channelQueue.js";
 import * as queries from "./candidateQueries.js";
 import { ReplyAllowance } from "./replyAllowance.js";
 import * as mutations from "./candidateMutations.js";
+import { EditorialStore } from "./editorialStore.js";
+import { DigestIssues, skipCandidate } from "./digestIssues.js";
+import { feedItemFromCandidate } from "./feedItemFromCandidate.js";
 import { parseRetell, parseRewrite, parseReleaseBundle } from "./parseExtraction.js";
 import { SCHEMA, mapRow, applyMigrations, DIGEST_LAST_DATE_KEY } from "./candidateSchema.js";
 
@@ -22,6 +26,10 @@ import type { FeedItem, Candidate, ChannelRetell, RewriteResult, ReleaseBundle }
  */
 export class CandidateStore {
   private readonly db: Database.Database;
+
+  readonly editorial: EditorialStore;
+
+  readonly digestIssues: DigestIssues;
 
   /** The channel digest queue (kind=channel, digest_queued) and its issue slot. */
   readonly channelQueue: ChannelQueue;
@@ -44,7 +52,13 @@ export class CandidateStore {
     // 'collected' (re-offer the 🔄 card), 'publishing' → 'needs_verification'
     // (POST may have reached the blog — warn before re-publish). Idempotent;
     // runs once per process, on construction.
-    mutations.recoverInFlight(this.db);
+    this.editorial = new EditorialStore(this.db);
+    this.digestIssues = new DigestIssues(this.db);
+    this.db.transaction(() => {
+      mutations.recoverInFlight(this.db);
+      this.db.prepare("UPDATE channel_issues SET status='uncertain' WHERE status='sending'").run();
+      this.db.prepare("UPDATE digest_issues SET status='uncertain' WHERE status='sending'").run();
+    })();
     this.channelQueue = new ChannelQueue(this.db);
     this.replyAllowance = new ReplyAllowance(this.db);
   }
@@ -57,35 +71,21 @@ export class CandidateStore {
     return mutations.insertCollected(this.db, item, autoPublish);
   }
 
+  listRecentStories(days = 14): Candidate[] {
+    return stories.listRecentStories(this.db, days);
+  }
+
+  mergeStorySource(id: number, item: FeedItem): void {
+    stories.mergeStorySource(this.db, id, item);
+  }
+
   /**
    * Reconstructs the raw FeedItem from a stored candidate so a rewrite can run
    * later (on a publish-time button tap), not only inline at collection. Best
    * effort: a missing/corrupt image_urls yields [], a null snippet yields ''.
    */
   getFeedItem(candidate: Candidate): FeedItem {
-    let imageUrls: string[] = [];
-    if (candidate.imageUrls) {
-      try {
-        const parsed = JSON.parse(candidate.imageUrls) as unknown;
-        if (Array.isArray(parsed)) {
-          imageUrls = parsed.filter((u): u is string => typeof u === "string");
-        }
-      } catch {
-        /* corrupt JSON — fall back to [] */
-      }
-    }
-    return {
-      dedupKey: candidate.dedupKey,
-      url: candidate.sourceUrl,
-      title: candidate.sourceTitle ?? "",
-      snippet: candidate.snippet ?? "",
-      ...(candidate.sourceHtml === null ? {} : { html: candidate.sourceHtml }),
-      feedTitle: candidate.feedTitle ?? "",
-      imageUrl: candidate.imageUrl,
-      imageUrls,
-      publishedAt: null, // not persisted — only used pre-insert for ordering
-      kind: candidate.kind, // carry the kind so a re-extract stays on the right path
-    };
+    return feedItemFromCandidate(candidate);
   }
 
   /** Returns all candidates in a given state (e.g. needs_verification on boot). */
@@ -103,9 +103,9 @@ export class CandidateStore {
     return queries.listAutomaticFailures(this.db);
   }
 
-  /** Release candidates the bot published within the last `days` days. */
-  listPublishedReleases(days: number): Candidate[] {
-    return queries.listPublishedReleases(this.db, days);
+  /** Recent published releases and unresolved sends that block automatic repeats. */
+  listRecentReleases(days: number): Candidate[] {
+    return queries.listRecentReleases(this.db, days);
   }
 
   /**
@@ -225,6 +225,10 @@ export class CandidateStore {
   /** Atomically claims collected/pending_review/rewrite_failed → rewriting (one winner). */
   claimForRewriting(id: number): boolean {
     return mutations.claimForRewriting(this.db, id);
+  }
+
+  skipCandidate(id: number): boolean {
+    return skipCandidate(this.db, id);
   }
 
   /** Sets the state (and optionally an error message) for a candidate. */

@@ -171,6 +171,7 @@ describe("publishIssue", () => {
     });
     expect(linkSeen(ids[6]!)).toBe(false);
     expect(store.channelQueue.list().map(({ candidate }) => candidate.id)).toEqual([ids[6]]);
+    expect(store.channelQueue.delivered(SLOT.key)).toEqual(ids.slice(0, 6));
     expect(store.channelQueue.lastSlot()).toBe(SLOT.key);
   });
 
@@ -329,35 +330,68 @@ describe("publishIssue", () => {
 
     const result = await publishIssue(store, issue(ids), notify);
 
-    expect(result.ok).toBe(true);
-    expect(store.channelQueue.lastSlot()).toBe(SLOT.key);
+    expect(result.ok).toBe(false);
+    expect(store.channelQueue.lastSlot()).toBeNull();
+    expect(store.channelQueue.delivered(SLOT.key)).toEqual([]);
+    expect(notes[0]).toContain("702");
     for (const id of ids) expect(store.get(id)!.state).toBe(CandidateState.Publishing);
+    const retry = stub();
+    await publishIssue(store, issue([queued(4)]), notify);
+    expect(retry).not.toHaveBeenCalled();
+    const { recovery } = store.channelQueue;
+    const attempt = recovery.open()[0]!;
+    expect(recovery.resolve(attempt.id, "absent")).toBe(false);
+    expect(recovery.resolve(attempt.id, "text", 702)).toBe(false);
+    expect(recovery.resolve(attempt.id, "rich", 701)).toBe(false);
+    expect(recovery.resolve(attempt.id, "rich", 702)).toBe(true);
+    expect(store.channelQueue.delivered(SLOT.key)).toEqual(ids);
   });
 
-  it("marks the link keys seen even when setPublished throws", async () => {
+  it("rolls back fallback requeue, published states, membership and seen keys on a late failure", async () => {
     const ids = [queued(1), queued(2), queued(3)];
-    stub(ok(703));
-    vi.spyOn(store, "setPublished").mockImplementation(() => {
+    stub(tg(400, { ok: false }), ok(703));
+    const draft = issue(ids);
+    draft.fallbackItems = draft.article.items.slice(0, 2);
+    const mark = store.markSeenKeys.bind(store);
+    vi.spyOn(store, "markSeenKeys").mockImplementation((keys) => {
+      mark(keys);
       throw new Error("disk I/O error");
     });
-
-    await publishIssue(store, issue(ids), notify);
-
-    for (const id of ids) expect(linkSeen(id)).toBe(true);
+    const result = await publishIssue(store, draft, notify);
+    expect(result.ok).toBe(false);
+    expect(store.channelQueue.delivered(SLOT.key)).toEqual([]);
+    expect(store.channelQueue.lastSlot()).toBeNull();
+    for (const id of ids) {
+      expect(store.get(id)?.state).toBe(CandidateState.Publishing);
+      expect(linkSeen(id)).toBe(false);
+    }
   });
 
-  it("records the slot even when parking the posts throws in the maybe-posted branch", async () => {
+  it("keeps the slot reserved even when parking the posts fails", async () => {
     const ids = [queued(1), queued(2), queued(3)];
-    stub(tg(502, { ok: false, description: "Bad Gateway" }));
+    const fetchMock = stub(tg(502, { ok: false, description: "Bad Gateway" }));
     vi.spyOn(store, "setState").mockImplementation(() => {
       throw new Error("disk I/O error");
     });
-
     const result = await publishIssue(store, issue(ids), notify);
-
     expect(result.ok).toBe(false);
-    expect(store.channelQueue.lastSlot()).toBe(SLOT.key);
     expect(notes[0]).toContain("МОГ");
+    await publishIssue(store, issue([queued(4)]), notify);
+    expect(fetchMock).toHaveBeenCalledTimes(1);
+  });
+
+  it("blocks disjoint concurrent batches for a slot and releases it only on clear rejection", async () => {
+    const a = issue([queued(1)]);
+    const b = issue([queued(2)]);
+    const fetchMock = stub(tg(403, { ok: false }), ok(709));
+    const first = publishIssue(store, a, notify);
+    const second = publishIssue(store, b, notify);
+    expect((await second).ok).toBe(false);
+    expect((await first).ok).toBe(false);
+    expect(fetchMock).toHaveBeenCalledTimes(1);
+    expect((await publishIssue(store, b, notify)).ok).toBe(true);
+    expect(store.channelQueue.delivered(SLOT.key)).toEqual([2]);
+    expect(fetchMock).toHaveBeenCalledTimes(2);
   });
 
   it("an overlapping call neither requeues nor resends what the first call is sending", async () => {

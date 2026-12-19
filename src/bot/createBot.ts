@@ -9,10 +9,13 @@ import { isOwnerDm } from "./isOwnerDm.js";
 import { logBotError } from "./logBotError.js";
 import { createIngest } from "./createIngest.js";
 import { createDigestFlow } from "./digestFlow.js";
+import { resolveIssue } from "./digestRecovery.js";
 import { createHandlers } from "./createHandlers.js";
 import { createChatReply } from "../chatReply/index.js";
+import { editorialCommands } from "./editorialCommands.js";
 import { createDigestPostFlow } from "./digestPostFlow.js";
 import { createAutoPublish } from "./createAutoPublish.js";
+import { registerChannelRecovery } from "./channelRecovery.js";
 import { createChannelDigestFlow } from "./channelDigestFlow.js";
 import { renderHealth, collectHealth } from "../health/index.js";
 import { helpText, menuIntro, menuKeyboard, nativeCommands, parseMenuCallback } from "./menu.js";
@@ -101,6 +104,8 @@ export function createBot(
     await ctx.reply(menuIntro(), { reply_markup: menuKeyboard() });
   }
 
+  registerChannelRecovery(bot, store);
+  editorialCommands(bot, store);
   bot.command("start", runMenu);
   bot.command("menu", runMenu);
   bot.command("help", runHelp);
@@ -110,6 +115,7 @@ export function createBot(
   bot.command("model", runModel);
   bot.command("chat", chatReply.onToggle);
   bot.command("digest", runDigest);
+  bot.command("resolveissue", (ctx) => resolveIssue(ctx, store));
   bot.command("digestpost", async (ctx) => {
     await ctx.reply("Собираю дневной дайджест…");
     await runDigestPost(true);

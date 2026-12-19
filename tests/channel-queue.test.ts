@@ -1,3 +1,6 @@
+import { tmpdir } from "node:os";
+import { join } from "node:path";
+import { rmSync, mkdtempSync } from "node:fs";
 import { it, expect, describe, afterEach, beforeEach } from "vitest";
 
 import { CandidateStore } from "../src/store/index.js";
@@ -131,4 +134,81 @@ describe("ChannelQueue", () => {
     expect(store.expireDigestQueue(48)).toBe(1);
     expect(store.get(channel)!.state).toBe(CandidateState.DigestQueued);
   });
+});
+
+it("keeps an interrupted channel slot blocked on restart without claiming another batch", () => {
+  const dir = mkdtempSync(join(tmpdir(), "channel-slot-"));
+  const path = join(dir, "test.db");
+  const slot = "2026-10-01/morning";
+  let db = new CandidateStore(path);
+  try {
+    const first = db.channelQueue.add(post("a", 1), 1)!;
+    expect(db.channelQueue.reserve(slot, [first])).toBe(true);
+    db.close();
+    db = new CandidateStore(path);
+    expect(db.get(first)?.state).toBe(CandidateState.NeedsVerification);
+    const second = db.channelQueue.add(post("b", 2), 1)!;
+    expect(db.channelQueue.reserve(slot, [second])).toBe(false);
+    expect(db.get(second)?.state).toBe(CandidateState.DigestQueued);
+    expect(db.channelQueue.delivered(slot)).toEqual([]);
+  } finally {
+    db.close();
+    rmSync(dir, { recursive: true, force: true });
+  }
+});
+
+it.each(["text", "rich", "absent"] as const)(
+  "resolves an interrupted %s issue atomically after restart",
+  (mode) => {
+    const dir = mkdtempSync(join(tmpdir(), "channel-resolve-"));
+    const path = join(dir, "test.db");
+    const slot = "2026-10-01/morning";
+    let db = new CandidateStore(path);
+    try {
+      const ids = [1, 2].map((n) => db.channelQueue.add(post("a", n), 1)!);
+      expect(db.channelQueue.reserve(slot, ids, [ids[1]!], [["one"], ["two"]])).toBe(true);
+      db.close();
+      db = new CandidateStore(path);
+      for (const id of ids) {
+        expect(db.digestIssues.contains(id)).toBe(true);
+        expect(db.skipCandidate(id)).toBe(false);
+        expect(db.claimForPublishing(id)).toBe(false);
+      }
+      const { recovery } = db.channelQueue;
+      const attempt = recovery.open()[0]!;
+      expect(attempt).toMatchObject({ slot, total: 2, fallback: 1 });
+      expect(recovery.resolve(attempt.id, "rich", 0)).toBe(false);
+      expect(recovery.resolve(attempt.id, mode, 12)).toBe(true);
+      expect(recovery.resolve(attempt.id, "absent")).toBe(false);
+      const delivered = mode === "rich" ? ids : mode === "text" ? ids.slice(1) : [];
+      expect(db.channelQueue.delivered(slot)).toEqual(delivered);
+      expect(recovery.open()).toEqual([]);
+      ids.forEach((id, index) => {
+        expect(db.digestIssues.contains(id)).toBe(false);
+        expect(db.get(id)?.state).toBe(
+          delivered.includes(id) ? CandidateState.Published : CandidateState.DigestQueued,
+        );
+        expect(db.isSeen(index ? "two" : "one")).toBe(delivered.includes(id));
+      });
+    } finally {
+      db.close();
+      rmSync(dir, { recursive: true, force: true });
+    }
+  },
+);
+
+it.each([true, false])("clears only a rejected slot after a lost response (newer=%s)", (newer) => {
+  const db = new CandidateStore(":memory:");
+  try {
+    const queue = db.channelQueue;
+    const id = queue.add(post("lost", 1), 1)!;
+    expect(queue.reserve("morning", [id])).toBe(true);
+    queue.settle("morning", null, [], () => db.setState(id, CandidateState.NeedsVerification));
+    if (newer) queue.setLastSlot("evening");
+    expect(queue.recovery.resolve(queue.recovery.open()[0]!.id, "absent")).toBe(true);
+    expect(queue.lastSlot()).toBe(newer ? "evening" : null);
+    if (!newer) expect(queue.reserve("morning", [id])).toBe(true);
+  } finally {
+    db.close();
+  }
 });

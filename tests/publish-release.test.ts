@@ -54,7 +54,7 @@ describe("toReleaseBody", () => {
     });
   });
 
-  it("carries null price/context/date THROUGH as null (never coerced to 0)", () => {
+  it("carries null price/context THROUGH as null (never coerced to 0)", () => {
     const body = toReleaseBody(NULLY);
     expect(body.priceIn).toBeNull();
     expect(body.priceOut).toBeNull();
@@ -78,6 +78,15 @@ describe("toReleaseBody", () => {
 });
 
 describe("publishRelease", () => {
+  it("never sends an undated card to the changelog API", async () => {
+    const fetchMock = vi.fn();
+    vi.stubGlobal("fetch", fetchMock);
+    await expect(publishRelease({ ...RELEASE, releasedAt: null })).rejects.toMatchObject({
+      maybePosted: false,
+    });
+    expect(fetchMock).not.toHaveBeenCalled();
+  });
+
   it("POSTs to /api/changelog/new and reads the id from data.data.release.id on 201", async () => {
     const fetchMock = vi.fn(async () => created("rel-42"));
     vi.stubGlobal("fetch", fetchMock);

@@ -40,6 +40,51 @@ export const COMMANDS: CommandSpec[] = [
     description: "собрать дневной дайджест-пост из очереди новостей (DIGEST_POSTS=on)",
   },
   {
+    command: "editor",
+    buttonTitle: undefined,
+    description: "посмотреть материал в очереди и оценить его",
+  },
+  {
+    command: "ednote",
+    buttonTitle: undefined,
+    description: "сохранить личную заметку к материалу",
+  },
+  {
+    command: "edreport",
+    buttonTitle: undefined,
+    description: "оценки источников, замеры и поводы вернуться к темам",
+  },
+  {
+    command: "edmetric",
+    buttonTitle: undefined,
+    description: "записать замер для выпуска через 1, 6 или 24 часа",
+  },
+  {
+    command: "edproof",
+    buttonTitle: undefined,
+    description: "показать источник и обоснование пункта по номеру",
+  },
+  {
+    command: "experiment",
+    buttonTitle: undefined,
+    description: "сохранить собственный эксперимент без публикации",
+  },
+  {
+    command: "resolveissue",
+    buttonTitle: undefined,
+    description: "сверить неопределённую публикацию с постом сайта",
+  },
+  {
+    command: "channelissues",
+    buttonTitle: undefined,
+    description: "показать выпуски канала для сверки",
+  },
+  {
+    command: "resolvechannel",
+    buttonTitle: undefined,
+    description: "подтвердить результат отправки выпуска канала",
+  },
+  {
     command: "chat",
     buttonTitle: undefined,
     description: "включить/выключить ответы бота в чате при канале",

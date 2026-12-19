@@ -42,6 +42,29 @@ afterEach(() => {
 });
 
 describe("runReleaseWatch", () => {
+  it("uses a fresh social announcement joined to an older model card as one release suspect", async () => {
+    const store = new CandidateStore(":memory:");
+    const card = {
+      ...feedItem("model-card", "Qwen model card", 48),
+      snippet: "Model documentation and weights.",
+    };
+    const announcement = {
+      ...feedItem("x:999", "Introducing the new Qwen model, now available", 1),
+      url: "https://x.com/ollama/status/999",
+      feedTitle: "X · @ollama",
+      externalUrls: [card.url],
+    };
+    fetchAllFeeds.mockResolvedValue([card, announcement]);
+    confirmRelease.mockResolvedValue(true);
+    const process = vi.fn(async () => {});
+    const result = await runReleaseWatch(store, process, new Set(), NOW);
+    expect(result.checked).toBe(1);
+    expect(result.releases).toBe(1);
+    expect(confirmRelease).toHaveBeenCalledTimes(1);
+    expect(store.isSeen(announcement.dedupKey)).toBe(true);
+    expect(process).toHaveBeenCalledTimes(1);
+    store.close();
+  });
   it("publishes a confirmed fresh release through processCandidate as kind=release", async () => {
     const store = new CandidateStore(":memory:");
     const process = vi.fn(async (_candidate: Candidate) => {});

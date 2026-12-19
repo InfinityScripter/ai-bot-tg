@@ -4,7 +4,7 @@ import { renderRetellPreview } from "./renderRetell.js";
 import { renderReleasePreview } from "./renderRelease.js";
 import { CandidateKind, CandidateState } from "../enums.js";
 import { renderPreview, isModelNotFound } from "./render.js";
-import { assertNamesModel, assertNewRelease } from "./duplicateRelease.js";
+import { assertNewRelease } from "./duplicateRelease.js";
 import { PublishError, publishToBlog, publishRelease } from "../blog/index.js";
 import { isExternalSourceUrl, sourceLinksFromMarkdown } from "../sourceLinks.js";
 import { loadChannelExtraction, assertRetellPublishable } from "./channelExtraction.js";
@@ -38,6 +38,8 @@ async function publishReleaseCard(
   release: ReleaseResult | null,
   dedupKey: string,
 ): Promise<string | undefined> {
+  if (release && !release.releasedAt)
+    return "В источнике нет даты релиза, карточка changelog не отправлена.";
   if (!release || release.changes.length === 0) {
     return "карточка changelog не извлечена, пост опубликован без неё";
   }
@@ -243,11 +245,9 @@ export async function processClaimedCandidateAutomatically(
         ? store.getRelease(extractedCandidate)?.post
         : store.getRewrite(extractedCandidate);
     if (!extraction) throw new MissingExtractionError("Нет сохранённых данных.");
-    assertPublishable(extractedCandidate, extraction);
-    if (extractedCandidate.kind === CandidateKind.Release) {
-      assertNamesModel(store, extractedCandidate);
+    if (extractedCandidate.kind === CandidateKind.Release)
       assertNewRelease(store, extractedCandidate);
-    }
+    assertPublishable(extractedCandidate, extraction);
   }
 
   if (!store.claimForPublishing(candidate.id)) {

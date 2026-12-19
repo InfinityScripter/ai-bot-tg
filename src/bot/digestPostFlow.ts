@@ -1,13 +1,17 @@
 import type { Bot, Context } from "grammy";
 
 import { InlineKeyboard } from "grammy";
+import { randomUUID } from "node:crypto";
 
 import { CONFIG } from "../config.js";
+import { isOwnerDm } from "./isOwnerDm.js";
+import { ChannelRubric } from "../enums.js";
 import { DIGEST_POST_CALLBACK } from "../consts.js";
+import { selectBatch } from "./editorialSelection.js";
 import { ackSilently, logEditError } from "./edit.js";
 import { truncate, escapeMarkdown } from "../utils.js";
-import { ChannelRubric, CandidateState } from "../enums.js";
 import { buildDigestPost } from "../llm/buildDigestPost.js";
+import { showAttempt, releaseIssue } from "./digestRecovery.js";
 import {
   toDigestRewrite,
   digestSummaryLine,
@@ -33,12 +37,12 @@ function todayInTz(): string {
   return new Intl.DateTimeFormat("en-CA", { timeZone: CONFIG.CRON_TZ }).format(new Date());
 }
 
-function digestPostKeyboard(): InlineKeyboard {
+function digestPostKeyboard(token: string): InlineKeyboard {
   return new InlineKeyboard()
-    .text("✅ Опубликовать", DIGEST_POST_CALLBACK.PUBLISH)
-    .text("🔄 Пересобрать", DIGEST_POST_CALLBACK.REBUILD)
+    .text("✅ Опубликовать", `${DIGEST_POST_CALLBACK.PUBLISH}:${token}`)
+    .text("🔄 Пересобрать", `${DIGEST_POST_CALLBACK.REBUILD}:${token}`)
     .row()
-    .text("❌ Отмена", DIGEST_POST_CALLBACK.CANCEL);
+    .text("❌ Отмена", `${DIGEST_POST_CALLBACK.CANCEL}:${token}`);
 }
 
 /**
@@ -50,7 +54,7 @@ function digestPostKeyboard(): InlineKeyboard {
  * draft — the bot is owner-locked, one owner, one draft (as digestFlow.ts).
  */
 export function createDigestPostFlow(bot: Bot, store: CandidateStore) {
-  let pending: { post: DigestPost; ids: number[] } | null = null;
+  let pending: { post: DigestPost; ids: number[]; day: string; token: string } | null = null;
 
   async function notify(text: string, keyboard?: InlineKeyboard): Promise<void> {
     await bot.api
@@ -59,82 +63,72 @@ export function createDigestPostFlow(bot: Bot, store: CandidateStore) {
   }
 
   function isDigestPostCallback(data: string): boolean {
-    return (
-      data === DIGEST_POST_CALLBACK.PUBLISH ||
-      data === DIGEST_POST_CALLBACK.REBUILD ||
-      data === DIGEST_POST_CALLBACK.CANCEL
-    );
+    return data.startsWith("dpost_");
   }
 
-  /** Publishes a built digest: claim the batch, POST, mark rows, cross-post. */
-  async function publishDigest(post: DigestPost, ids: number[]): Promise<void> {
-    const claimed = store.claimDigestBatch(ids);
-    if (claimed !== ids.length) {
-      // Someone touched a row since the build (skip/manual action) — never
-      // publish a digest whose items no longer match the queue. Release what
-      // WAS claimed and let the owner rebuild from the fresh queue.
-      store.requeueDigestBatch(ids);
-      await notify("⚠️ Очередь дайджеста изменилась во время сборки — пересоберите (/digestpost).");
+  async function publishDigest(post: DigestPost, ids: number[], day: string): Promise<void> {
+    const issues = store.digestIssues;
+    const editorial = CONFIG.DIGEST_EDITORIAL === "on" ? store.editorial : undefined;
+    const id = day === todayInTz() ? issues.begin(day, ids, post, editorial) : null;
+    if (id === null) {
+      await notify(
+        "День или очередь изменились, либо выпуск уже отправлен. Проверьте /digestpost.",
+      );
       return;
     }
-    const today = todayInTz();
+    let outcome: Awaited<ReturnType<typeof publishToBlog>> | undefined;
     try {
-      const { postId, coverUrl } = await publishToBlog(
-        toDigestRewrite(post),
-        null,
-        `digest-${today}`,
-      );
-      for (const id of ids) store.setPublished(id, postId);
-      store.setDigestLastDate(today);
-      await notify(`✅ Дайджест опубликован: ${post.title}`);
-      try {
-        // The blog may assign a site-relative cover; Telegram needs absolute.
-        const cover = coverUrl?.startsWith("/")
-          ? `${CONFIG.BLOG_API_URL.replace(/\/$/, "")}${coverUrl}`
-          : coverUrl;
-        await crossPostToChannel(
-          bot.api,
-          {
-            title: post.title,
-            description: post.intro,
-            coverUrl: cover ?? null,
-            sourceLinks: Object.values(post.sections)
-              .flat()
-              .map(({ url, headline }) => ({ url, label: headline })),
-            linkFor: (id) => `${CONFIG.BLOG_PUBLIC_URL.replace(/\/$/, "")}/post/${id}`,
-            dress: async () => ({
-              rubric: ChannelRubric.Digest,
-              why: "",
-              coverTitle: post.title,
-              coverFact: "",
-            }),
-          },
-          postId,
-        );
-      } catch (err) {
-        const message = err instanceof Error ? err.message : String(err);
-        await notify(`⚠️ Дайджест опубликован, но не запостился в канал: ${message}`);
-      }
-    } catch (err) {
-      const message = err instanceof Error ? err.message : String(err);
-      if (err instanceof PublishError && err.maybePosted) {
-        // The POST may have landed — same duplicate-safety as per-item publish:
-        // park the rows so nothing re-publishes until the owner checks the blog.
-        for (const id of ids) store.setState(id, CandidateState.NeedsVerification, message);
-        await notify(
-          `❓ Публикация дайджеста не подтверждена: ${message}\n\nПост МОГ появиться — проверьте блог перед повтором.`,
-        );
+      outcome = await publishToBlog(toDigestRewrite(post), null, `digest-${day}`);
+      if (!issues.confirm(id, outcome.postId)) throw new Error("Issue state changed");
+    } catch (error) {
+      if (!outcome && error instanceof PublishError && !error.maybePosted) {
+        issues.reject(id);
+        await notify(`⚠️ Блог отклонил дайджест: ${error.message}`);
         return;
       }
-      // Clear 4xx: nothing was created — items return to the queue for a retry.
-      store.requeueDigestBatch(ids);
-      await notify(`⚠️ Не удалось опубликовать дайджест: ${message}`);
+      issues.uncertain(id, outcome?.postId);
+      const issue = issues.open().find((item) => item.id === id);
+      if (issue) await showAttempt(bot, issue);
+      return;
+    }
+    const { postId, coverUrl } = outcome;
+    await notify(`✅ Дайджест опубликован: ${post.title}`);
+    try {
+      // The blog may assign a site-relative cover; Telegram needs absolute.
+      const cover = coverUrl?.startsWith("/")
+        ? `${CONFIG.BLOG_API_URL.replace(/\/$/, "")}${coverUrl}`
+        : coverUrl;
+      await crossPostToChannel(
+        bot.api,
+        {
+          title: post.title,
+          description: post.intro,
+          coverUrl: cover ?? null,
+          sourceLinks: Object.values(post.sections)
+            .flat()
+            .map(({ url, headline }) => ({ url, label: headline })),
+          linkFor: (blogId) => `${CONFIG.BLOG_PUBLIC_URL.replace(/\/$/, "")}/post/${blogId}`,
+          dress: async () => ({
+            rubric: ChannelRubric.Digest,
+            why: "",
+            coverTitle: post.title,
+            coverFact: "",
+          }),
+        },
+        postId,
+      );
+    } catch (err) {
+      const message = err instanceof Error ? err.message : String(err);
+      await notify(`⚠️ Дайджест опубликован, но не запостился в канал: ${message}`);
     }
   }
 
-  async function sendPreview(post: DigestPost, ids: number[]): Promise<void> {
-    pending = { post, ids };
-    const body = escapeMarkdown(truncate(renderDigestMarkdown(post), PREVIEW_CHARS));
+  async function sendPreview(post: DigestPost, ids: number[], day: string): Promise<void> {
+    const token = randomUUID();
+    pending = { post, ids, day, token };
+    const body = escapeMarkdown(
+      truncate(`${post.intro}\n\n${renderDigestMarkdown(post)}`, PREVIEW_CHARS),
+    );
     const text = [
       `📰 *Дайджест дня готов* (${digestSummaryLine(post)})`,
       `*${escapeMarkdown(post.title)}*`,
@@ -146,7 +140,7 @@ export function createDigestPostFlow(bot: Bot, store: CandidateStore) {
     await bot.api
       .sendMessage(CONFIG.OWNER_TELEGRAM_ID, text, {
         parse_mode: "Markdown",
-        reply_markup: digestPostKeyboard(),
+        reply_markup: digestPostKeyboard(token),
       })
       .catch(logEditError("digest-post preview"));
   }
@@ -157,9 +151,13 @@ export function createDigestPostFlow(bot: Bot, store: CandidateStore) {
    * blog flag. `manual` only makes the skip reasons audible (the cron run
    * stays quiet on a normal "nothing to do" day).
    */
-  async function runDigestPost(manual = false): Promise<void> {
-    if (store.getDigestLastDate() === todayInTz()) {
-      if (manual) await notify("Дайджест сегодня уже публиковался.");
+  async function runDigestPost(manual = false, previewOnly = false): Promise<void> {
+    const day = todayInTz();
+    if (manual) {
+      for (const issue of store.digestIssues.open()) await showAttempt(bot, issue);
+    }
+    if (store.digestIssues.blocked(day)) {
+      if (manual) await notify("Дайджест уже отправлен или ожидает проверки.");
       return;
     }
     const expired = store.expireDigestQueue(DIGEST_WINDOW_HOURS);
@@ -173,9 +171,10 @@ export function createDigestPostFlow(bot: Bot, store: CandidateStore) {
         );
       return;
     }
-    const batch = queue.slice(0, CONFIG.DIGEST_MAX_ITEMS);
+    let batch;
     let post: DigestPost;
     try {
+      batch = await selectBatch(queue, store);
       post = await buildDigestPost(batch, store);
     } catch (err) {
       await notify(`⚠️ Не удалось собрать дайджест: ${String(err)}`);
@@ -183,18 +182,27 @@ export function createDigestPostFlow(bot: Bot, store: CandidateStore) {
     }
     const ids = batch.map((c) => c.id);
     // Fail-closed: a flag-read error means manual preview, never auto-publish.
-    const flags = await fetchAutoPublishFlags();
-    if (flags.news) {
-      await publishDigest(post, ids);
+    if (!previewOnly && (await fetchAutoPublishFlags()).news) {
+      await publishDigest(post, ids, day);
     } else {
-      await sendPreview(post, ids);
+      await sendPreview(post, ids, day);
     }
   }
 
   async function onDigestPostCallback(ctx: Context): Promise<void> {
-    const data = ctx.callbackQuery?.data ?? "";
+    if (!isOwnerDm(ctx)) return;
+    const [data, token, extra] = (ctx.callbackQuery?.data ?? "").split(":");
+    if (data === "dpost_absent" && token && !extra) {
+      await releaseIssue(ctx, store, token);
+      return;
+    }
+    if (!pending || pending.token !== token || extra !== undefined || pending.day !== todayInTz()) {
+      await ackSilently(ctx, { text: "Устаревшая кнопка. Используйте /digestpost." });
+      return;
+    }
+    const draft = pending;
+    pending = null;
     if (data === DIGEST_POST_CALLBACK.CANCEL) {
-      pending = null;
       await ackSilently(ctx, { text: "Отменено." });
       await ctx.editMessageReplyMarkup().catch(logEditError("digest-post cancel markup"));
       await ctx
@@ -204,31 +212,14 @@ export function createDigestPostFlow(bot: Bot, store: CandidateStore) {
     }
     if (data === DIGEST_POST_CALLBACK.REBUILD) {
       await ackSilently(ctx, { text: "Пересобираю…" });
-      pending = null;
       await ctx.editMessageReplyMarkup().catch(logEditError("digest-post rebuild markup"));
-      const queue = store.listDigestQueue().slice(0, CONFIG.DIGEST_MAX_ITEMS);
-      try {
-        const post = await buildDigestPost(queue, store);
-        await sendPreview(
-          post,
-          queue.map((c) => c.id),
-        );
-      } catch (err) {
-        await notify(`⚠️ Не удалось пересобрать дайджест: ${String(err)}`);
-      }
+      await runDigestPost(true, true);
       return;
     }
-    // PUBLISH. Clear pending up front so a double-tap can't publish twice
-    // (claimDigestBatch is the second, DB-level guard).
-    if (!pending) {
-      await ackSilently(ctx, { text: "Нет готового дайджеста." });
-      return;
-    }
-    const draft = pending;
-    pending = null;
+    if (data !== DIGEST_POST_CALLBACK.PUBLISH) return;
     await ackSilently(ctx, { text: "Публикую…" });
     await ctx.editMessageReplyMarkup().catch(logEditError("digest-post publish markup"));
-    await publishDigest(draft.post, draft.ids);
+    await publishDigest(draft.post, draft.ids, draft.day);
   }
 
   return { runDigestPost, onDigestPostCallback, isDigestPostCallback };

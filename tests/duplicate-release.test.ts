@@ -1,5 +1,7 @@
 import { it, vi, expect, describe, afterEach } from "vitest";
 
+import { CONFIG } from "../src/config.js";
+
 import type { FeedItem, RewriteResult, ReleaseResult } from "../src/types.js";
 
 const rewriteToPost = vi.fn();
@@ -92,6 +94,16 @@ describe("releaseKey", () => {
     );
   });
 
+  it("preserves version components and recognises unambiguous aliases", () => {
+    expect(releaseKey(card("GPT", "1.10"))).not.toBe(releaseKey(card("GPT", "11.0")));
+    expect(releaseKey(card("Claude Sonnet", "4.5"))).toBe(releaseKey(card("Claude", "4.5 Sonnet")));
+    expect(releaseKey(card("Gemini 4", "4 Neon"))).toBe(releaseKey(card("Gemini", "4 Neon")));
+    expect(releaseKey({ ...card("Gemini", "4 Neon"), vendor: "Google DeepMind" })).toBe(
+      releaseKey({ ...card("Gemini 4", "Neon"), vendor: "Google" }),
+    );
+    expect(releaseKey(card("Qwen", "4-Max-Preview"))).not.toBe(releaseKey(card("Qwen", "4-Max")));
+  });
+
   it("differs for another version", () => {
     expect(releaseKey(card("GPT", "6.1 Sol"))).not.toBe(releaseKey(card("GPT", "6 Sol")));
   });
@@ -115,12 +127,74 @@ describe("automatic release publish — duplicates", () => {
     );
     const row = store.get(id)!;
     expect(row.kind).toBe(CandidateKind.News);
-    // DIGEST_POSTS is off in tests → skipped; with the digest on it is queued.
+    // Repeated announcements must not reappear in the daily digest either.
     expect(row.state).toBe(CandidateState.Skipped);
     expect(row.autoPublish).toBe(false);
     expect(store.listAutomaticFailures()).toHaveLength(0);
     expect(texts.at(-1)).toContain("уже опубликован");
     store.close();
+  });
+
+  it.each([
+    [
+      "Google выпустила Gemini Helium",
+      "Gemini Helium is available today, replacing Gemini 4 Hydrogen",
+    ],
+    [
+      "Google выпустила Nano Banana 3",
+      "Google unveils Nano Banana 3 image model supporting transparency",
+    ],
+    ["OpenAI выпустила GPT-6.3 Astra", "[AINews] GPT-6.3 Astra: pricing"],
+    ["Introducing Gemini 4 Neon", "Google представляет Gemini 4 Neon"],
+  ])("recognises previously published articles without metadata: %s", async (before, again) => {
+    const store = new CandidateStore(":memory:");
+    const old = CONFIG.DIGEST_POSTS;
+    try {
+      CONFIG.DIGEST_POSTS = "on";
+      const first = store.insertCollected({ ...item("original"), title: before }, true)!;
+      store.attachRelease(first, { post: POST, release: null });
+      store.setPublished(first, "p1");
+      const second = store.insertCollected({ ...item("other"), title: again }, true)!;
+      rewriteToPost.mockResolvedValue(POST);
+      extractRelease.mockRejectedValue(new Error("invalid metadata"));
+      const blog = vi.fn();
+      vi.stubGlobal("fetch", blog);
+      await makeBot(store).autoPublishCandidate(store.get(second)!);
+      expect(store.get(second)?.state).toBe(CandidateState.Skipped);
+      expect(store.listDigestQueue()).toHaveLength(0);
+      expect(blog.mock.calls.some(([url]) => String(url).includes("/api/"))).toBe(false);
+      expect(store.get(first)?.relatedSources?.[0]?.url).toBe(item("other").url);
+    } finally {
+      CONFIG.DIGEST_POSTS = old;
+      store.close();
+    }
+  });
+
+  it("keeps a confirmed repeat out of an enabled digest and retains independent tests", async () => {
+    const store = storeWithPublishedSol();
+    const old = CONFIG.DIGEST_POSTS;
+    try {
+      CONFIG.DIGEST_POSTS = "on";
+      rewriteToPost.mockResolvedValue(POST);
+      extractRelease.mockResolvedValue(card("GPT", "6.1 Sol"));
+      vi.stubGlobal("fetch", vi.fn());
+      const bot = makeBot(store);
+      const again = store.insertCollected(
+        { ...item("other"), title: "OpenAI выпустила GPT-6.1 Sol" },
+        true,
+      )!;
+      await bot.autoPublishCandidate(store.get(again)!);
+      expect(store.get(again)?.state).toBe(CandidateState.Skipped);
+      const test = store.insertCollected(
+        { ...item("experiment"), title: "Как я проверил GPT-6.1 Sol на своих задачах" },
+        true,
+      )!;
+      await bot.autoPublishCandidate(store.get(test)!);
+      expect(store.listDigestQueue().map((c) => c.id)).toEqual([test]);
+    } finally {
+      CONFIG.DIGEST_POSTS = old;
+      store.close();
+    }
   });
 
   it("publishes a release of another model", async () => {
@@ -203,4 +277,30 @@ describe("divertReleaseToNews", () => {
     expect(store.get(id)).toMatchObject({ kind: CandidateKind.News, rewriteJson: null });
     store.close();
   });
+});
+
+it("routes a benchmark that arrived first to news, leaving the launch slot free", async () => {
+  const store = new CandidateStore(":memory:");
+  const old = CONFIG.DIGEST_POSTS;
+  try {
+    CONFIG.DIGEST_POSTS = "on";
+    const first = store.insertCollected(
+      {
+        ...item("benchmark"),
+        title: "GPT-6.3 Astra обошла Claude Fable 5.2 в Terminal-Bench 4.1",
+      },
+      true,
+    )!;
+    rewriteToPost.mockResolvedValue(POST);
+    extractRelease.mockResolvedValue(card("GPT", "6.3 Astra"));
+    const blog = vi.fn();
+    vi.stubGlobal("fetch", blog);
+    await makeBot(store).autoPublishCandidate(store.get(first)!);
+    expect(store.listDigestQueue().map((c) => c.id)).toEqual([first]);
+    expect(store.listRecentReleases(14)).toEqual([]);
+    expect(blog.mock.calls.some(([url]) => String(url).includes("/api/"))).toBe(false);
+  } finally {
+    CONFIG.DIGEST_POSTS = old;
+    store.close();
+  }
 });

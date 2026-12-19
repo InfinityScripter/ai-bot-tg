@@ -1,0 +1,224 @@
+import { it, vi, expect, describe, afterEach } from "vitest";
+
+import { CONFIG } from "../src/config.js";
+import { humanizeText } from "../src/llm/humanize.js";
+import { CandidateStore } from "../src/store/index.js";
+import { digestContext } from "../src/llm/digestPostPrompt.js";
+import { buildDigestPost } from "../src/llm/buildDigestPost.js";
+import { completeChatJson } from "../src/llm/chatCompletion.js";
+import { sameDigestFacts, checkDigestEvidence } from "../src/llm/digestEvidence.js";
+
+import type { Candidate } from "../src/types.js";
+
+vi.mock("../src/llm/humanize.js", () => ({ humanizeText: vi.fn() }));
+vi.mock("../src/llm/chatCompletion.js", () => ({ completeChatJson: vi.fn() }));
+
+const candidates = Array.from({ length: 10 }, (_, i) => ({
+  sourceUrl: `https://news.example/${i}`,
+  sourceTitle: "Тест модели",
+  snippet: i === 0 ? "v1.10, $20, +12%, 64 теста." : "Обновление за 500 мс.",
+})) as Candidate[];
+
+const post = {
+  title: "Обновление модели",
+  intro: "Проверили 64 теста.",
+  sections: {
+    hot: [{ url: candidates[0]!.sourceUrl, headline: "v1.10", note: "Цена $20." }],
+    news: candidates
+      .slice(1, 3)
+      .map((c) => ({ url: c.sourceUrl, headline: "Обновление", note: "За 500 мс." })),
+    materials: [],
+    cases: [],
+  },
+};
+const { items } = digestContext(candidates, [], [], false);
+
+afterEach(() => {
+  vi.clearAllMocks();
+  vi.restoreAllMocks();
+  vi.resetAllMocks();
+});
+
+describe("evidence for the daily post", () => {
+  it.each([
+    ["$20", "€20"],
+    ["Price $20", "Price $20 billion"],
+    ["20 million tokens", "20 billion tokens"],
+    ["20 миллионов рублей", "20 миллиардов рублей"],
+    ["20 миллионов рублей", "20 миллионов долларов"],
+    ["v1.10", "v1.1"],
+    ["500 мс", "500 с"],
+    ["60 tokens", "60 запросов"],
+    ["20%", "20 процентных пунктов"],
+    ["$20 per month", "20 долларов в день"],
+    ["$20M", "$20"],
+    ["500 к вечеру", "500K"],
+    ["в два раза", "в 4 раза"],
+    ["500K токенов", "500K запросов"],
+    ["5B parameters", "5 млн параметров"],
+    ["+12%", "-12%"],
+    ["64 теста", "тесты"],
+  ])("protects %s from %s", (source, changed) => {
+    expect(sameDigestFacts(source, changed)).toBe(false);
+  });
+
+  it.each([
+    ["GPT-6 с новым API", "GPT-6 получил API"],
+    ["$20M", "20 млн долларов"],
+    ["5B parameters", "5 млрд параметров"],
+    ["60 tokens", "60 токенов"],
+    ["$20 per month", "20 долларов в месяц"],
+    ["20 percentage points", "20 процентных пунктов"],
+    ["500 с", "500 секунд"],
+    ["500к контекста", "500K контекста"],
+    ["в два или четыре раза", "в 2 или 4 раза"],
+    ["в два раза", "в 2 раза"],
+    ["3,2&nbsp;секунды", "3,2 секунды"],
+    ["+0.08 с интервалом", "+0,08"],
+    ["0.4B с нуля", "0.4B"],
+    ["45 ток/сек", "45 токенов в секунду"],
+    ["за 30 с до конца", "за 30 секунд до конца"],
+  ])("recognises equivalent facts in %s and %s", (source, translated) => {
+    expect(sameDigestFacts(source, translated)).toBe(true);
+  });
+
+  it("uses only the linked article and checks both summary fields against included sources", () => {
+    checkDigestEvidence(post, items);
+    const wrong = structuredClone(post);
+    wrong.sections.hot[0]!.note = "За 500 мс.";
+    expect(() => checkDigestEvidence(wrong, items)).toThrow(/500/);
+    const extra = [...items, { ...items[0]!, url: "https://other.example/", snippet: "$91" }];
+    for (const field of ["title", "intro"]) {
+      expect(() => checkDigestEvidence({ ...post, [field]: "Цена $91" }, extra)).toThrow(/91/);
+    }
+  });
+
+  it("can cite related material but cannot cite omitted text or a numeric URL", () => {
+    const changed = structuredClone(items);
+    changed[0]!.relatedSources.push({
+      title: "Цена",
+      url: "https://other.example/99",
+      snippet: "$41",
+      sourceName: "Other",
+    });
+    checkDigestEvidence({ ...post, intro: "Цена $41" }, changed);
+    expect(() => checkDigestEvidence({ ...post, intro: "Цена $99" }, changed)).toThrow(/99/);
+    const { items: trimmed } = digestContext(
+      [{ ...candidates[0]!, snippet: `${"a".repeat(401)}$20` }],
+      [],
+      [],
+      false,
+    );
+    expect(trimmed[0]!.snippet).toHaveLength(400);
+  });
+
+  it("retains both kinds of recent history even after a busy week", () => {
+    const history = Array.from({ length: 30 }, (_, i) => ({
+      url: `https://archive.example/${i}`,
+      headline: "Старый факт",
+    }));
+    const context = digestContext([], candidates, history, true);
+    expect(context.user).toContain("Старый факт");
+    expect(context.user).toContain("Тест модели");
+  });
+
+  it("bounds escaped source inputs and checks the exact excerpt used", () => {
+    const long = candidates.map((c) => ({ ...c, snippet: `${c.snippet} ${"<".repeat(900)}$91` }));
+    const { user, items: shown } = digestContext(long, [], [], true);
+    expect(user.length).toBeLessThan(32000);
+    expect(user).not.toContain("$91");
+    expect(() => checkDigestEvidence({ ...post, intro: "$91" }, shown)).toThrow(/91/);
+    expect(() =>
+      digestContext([{ ...long[0]!, sourceTitle: "a".repeat(32001) }], [], [], true),
+    ).toThrow(/лимит/);
+  });
+
+  it("adds published entries to history without treating them as current sources", () => {
+    const history = [{ url: "https://archive.example/", headline: "Старый факт", note: "Вчера" }];
+    const context = digestContext(candidates, [], history, false);
+    expect(context.user).toContain("Старый факт");
+    expect(context.items.some((item) => item.url === history[0]!.url)).toBe(false);
+  });
+
+  it("rejects number drift in the regular style pass", async () => {
+    const store = new CandidateStore(":memory:");
+    try {
+      vi.mocked(completeChatJson).mockResolvedValue(JSON.stringify(post));
+      vi.mocked(humanizeText).mockImplementation(async (line) =>
+        line.replace("64", "65").replace("$20", "€20").replace("мс", "секунд"),
+      );
+      expect(await buildDigestPost(candidates, store)).toEqual(post);
+      expect(humanizeText).toHaveBeenCalledTimes(4);
+    } finally {
+      store.close();
+    }
+  });
+
+  it("binds numbered excerpts to the original URL and refuses missing evidence", async () => {
+    const store = new CandidateStore(":memory:");
+    const old = CONFIG.DIGEST_EDITORIAL;
+    try {
+      CONFIG.DIGEST_EDITORIAL = "on";
+      const entries = [1, 2, 3].map((sourceId) => ({
+        sourceId,
+        headline: "Обновление",
+        evidence: { kind: "test", quoteId: 2 },
+      }));
+      const output = { ...post, sections: { hot: [], news: entries, materials: [], cases: [] } };
+      vi.mocked(completeChatJson).mockResolvedValue(JSON.stringify(output));
+      const result = await buildDigestPost(candidates, store);
+      expect(result.sections.news[0]).toMatchObject({
+        url: candidates[0]!.sourceUrl,
+        evidence: { quote: candidates[0]!.snippet, conditions: "", limitation: "" },
+      });
+      const bad = structuredClone(output);
+      bad.sections.news[0]!.evidence.quoteId = 999;
+      vi.mocked(completeChatJson).mockResolvedValue(JSON.stringify(bad));
+      await expect(buildDigestPost(candidates, store)).rejects.toThrow();
+      expect(completeChatJson).toHaveBeenCalledTimes(3);
+    } finally {
+      CONFIG.DIGEST_EDITORIAL = old;
+      store.close();
+    }
+  });
+
+  it("keeps the verified voice in a single experimental generation", async () => {
+    const store = new CandidateStore(":memory:");
+    const old = CONFIG.DIGEST_EDITORIAL;
+    try {
+      CONFIG.DIGEST_EDITORIAL = "on";
+      const full = structuredClone(post);
+      full.sections.news = candidates
+        .slice(1)
+        .map((c) => ({ url: c.sourceUrl, headline: "Обновление", note: "За 500 мс." }));
+      expect(() => checkDigestEvidence(full, items, true)).toThrow(/фрагмента/);
+      for (const entry of Object.values(full.sections).flat()) {
+        const quote = items.find((item) => item.url === entry.url)!.snippet;
+        Object.assign(entry, { evidence: { kind: "test", quote, conditions: "", limitation: "" } });
+      }
+      vi.mocked(completeChatJson).mockResolvedValue(JSON.stringify(full));
+      await expect(buildDigestPost(candidates, store)).rejects.toThrow();
+      vi.mocked(completeChatJson).mockClear();
+      const indexed = JSON.stringify(full, (_key, value: unknown) => {
+        if (!value || typeof value !== "object" || !("url" in value)) return value;
+        const sourceId = items.findIndex((i) => i.url === value.url) + 1;
+        return { ...value, sourceId, evidence: { kind: "test", quoteId: 2 } };
+      });
+      vi.mocked(completeChatJson).mockResolvedValue(indexed);
+      vi.mocked(humanizeText).mockImplementation(async (line) =>
+        line.replace("64", "65").replace("$20", "€20").replace("мс", "секунд"),
+      );
+      expect(await buildDigestPost(candidates, store)).toEqual(full);
+      expect(humanizeText).not.toHaveBeenCalled();
+      expect(completeChatJson).toHaveBeenCalledTimes(1);
+      const req = vi.mocked(completeChatJson).mock.calls[0]![2];
+      expect(req.maxRetries).toBeLessThanOrEqual(1);
+      expect(req.maxTokens).toBeLessThanOrEqual(4096);
+      expect(req.user.length + req.system.length).toBeLessThanOrEqual(32000);
+      expect(req.signal).toBeInstanceOf(AbortSignal);
+    } finally {
+      CONFIG.DIGEST_EDITORIAL = old;
+      store.close();
+    }
+  });
+});

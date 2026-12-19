@@ -1,5 +1,6 @@
 import { fetchHtml } from "./fetchHtml.js";
 import { extractBody } from "./ingestArticle.js";
+import { isSocialSourceUrl } from "../socialSources/storyLinks.js";
 
 import type { FeedItem } from "../types.js";
 
@@ -23,6 +24,8 @@ export async function fetchArticleBody(url: string): Promise<string> {
  * unchanged so a scrape error can never abort the rewrite.
  */
 export async function enrichItemBody(item: FeedItem): Promise<FeedItem> {
+  // A social page can be an HTTP-200 login wall. Keep the structured reader's text.
+  if (isSocialSourceUrl(item.url)) return item;
   if (!/^https?:\/\//i.test(item.url) || item.snippet.length >= 500) return item;
   try {
     const body = await fetchArticleBody(item.url);

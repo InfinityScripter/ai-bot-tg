@@ -4,6 +4,8 @@ import { CONFIG } from "../config.js";
 import { renderRaw } from "./render.js";
 import { logEditError } from "./edit.js";
 import { escapeMarkdown } from "../utils.js";
+import { showAttempt } from "./digestRecovery.js";
+import { notifyChannelRecovery } from "./channelRecovery.js";
 import { rawKeyboard, previewKeyboard } from "./keyboards.js";
 import { InputKind, CandidateKind, CandidateState } from "../enums.js";
 import { fetchArticle, classifyInput, feedItemFromText } from "../feeds/index.js";
@@ -76,7 +78,10 @@ export function createIngest(store: CandidateStore, bot: Bot) {
    * skip button (to dismiss if it did).
    */
   async function notifyNeedsVerification(): Promise<void> {
+    await notifyChannelRecovery(bot, store);
+    for (const issue of store.digestIssues.open()) await showAttempt(bot, issue);
     for (const c of store.listByState(CandidateState.NeedsVerification)) {
+      if (store.digestIssues.contains(c.id)) continue;
       const channel = c.kind === CandidateKind.Channel;
       const text = [
         `❓ *Статус публикации неизвестен* (был сбой во время публикации).`,

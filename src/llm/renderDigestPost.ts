@@ -13,14 +13,11 @@ import type { DigestPost, DigestEntry } from "../schemas/digestPostSchema.js";
 
 /** Section headers, in publish order, matching the owner's reference post. */
 const SECTIONS: { key: keyof DigestPost["sections"]; header: string }[] = [
-  { key: "hot", header: "🔥 Hot:" },
+  { key: "hot", header: "🔥 Находка дня" },
   { key: "news", header: "➡️ Новости:" },
   { key: "materials", header: "➡️ Полезные материалы:" },
   { key: "cases", header: "➡️ Обсуждения и кейсы:" },
 ];
-
-const FOOTER =
-  "📝 Если хотите дополнить список другими новостями и материалами, пишите в комментариях.";
 
 /** One digest line: the linked headline, then the optional takeaway. */
 function renderEntry(entry: DigestEntry): string {
@@ -30,13 +27,12 @@ function renderEntry(entry: DigestEntry): string {
 
 /** Renders the full post body (without the title — the blog shows it above). */
 export function renderDigestMarkdown(post: DigestPost): string {
-  const blocks: string[] = [post.intro];
+  const blocks: string[] = [];
   for (const { key, header } of SECTIONS) {
     const entries = post.sections[key];
     if (entries.length === 0) continue;
     blocks.push(`**${header}**\n\n${entries.map(renderEntry).join("\n")}`);
   }
-  blocks.push(FOOTER);
   return blocks.join("\n\n");
 }
 

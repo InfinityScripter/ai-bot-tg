@@ -91,7 +91,7 @@ export async function publishToBlog(
     const text = await response.text().catch(() => "");
     // A 4xx is a clear client rejection (didn't post); a 5xx may have committed
     // the post before failing — treat as maybe-posted.
-    const maybePosted = response.status >= 500;
+    const maybePosted = response.status < 400 || response.status >= 500 || response.status === 408;
     throw new PublishError(`Блог ответил ${response.status}: ${text.slice(0, 200)}`, maybePosted);
   }
 

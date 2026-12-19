@@ -17,6 +17,14 @@ const DigestEntrySchema = z.object({
   headline: z.string().trim().min(1).max(200),
   /** Optional continuation after the link: the one-line takeaway. */
   note: z.string().trim().max(500).optional(),
+  evidence: z
+    .object({
+      kind: z.enum(["announcement", "test", "experience", "analysis"]),
+      quote: z.string().trim().min(8).max(240),
+      conditions: z.string().trim().max(160),
+      limitation: z.string().trim().max(160),
+    })
+    .optional(),
 });
 
 const SECTION_LIMIT = 12;

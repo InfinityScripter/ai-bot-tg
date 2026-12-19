@@ -1,12 +1,15 @@
 import type { RewriteResult } from "./schemas/rewriteSchema.js";
 import type { ReleaseResult } from "./schemas/releaseSchema.js";
+import type { StorySource } from "./schemas/storySourceSchema.js";
 import type { PublishStatus, CandidateKind, CandidateState } from "./enums.js";
 
 // The zod schemas live in src/schemas/ (one file per entity); their inferred
 // result types are re-exported here so "./types.js" stays the one type hub.
 export type { RewriteResult } from "./schemas/rewriteSchema.js";
+
 export type { ReleaseResult } from "./schemas/releaseSchema.js";
 export type { DigestItem } from "./schemas/digestItemSchema.js";
+export type { StorySource } from "./schemas/storySourceSchema.js";
 export type { ChannelDress } from "./schemas/channelDressSchema.js";
 export type { ChannelRetell } from "./schemas/channelRetellSchema.js";
 
@@ -31,6 +34,10 @@ export interface ReleaseBundle {
 
 /** A normalized item pulled from an RSS/Atom feed. */
 export interface FeedItem {
+  /** Exact source-owned links used to join coverage across RSS and social posts. */
+  externalUrls?: string[];
+  /** Additional materials about this story, retained with their attribution. */
+  relatedSources?: StorySource[];
   /** Stable dedup key: lowercased, tracking-stripped guid|link. */
   dedupKey: string;
   /** The original article URL (best-effort). */
@@ -65,6 +72,8 @@ export interface FeedItem {
 
 /** A row in the candidates table. */
 export interface Candidate {
+  externalUrls?: string[];
+  relatedSources?: StorySource[];
   id: number;
   dedupKey: string;
   sourceUrl: string;
@@ -95,6 +104,8 @@ export interface Candidate {
   tgMessageId: number | null;
   blogPostId: string | null;
   error: string | null;
+  /** Source publication time (epoch ms), absent for legacy or undated news. */
+  publishedAt?: number | null;
   createdAt: string;
   updatedAt: string;
 }

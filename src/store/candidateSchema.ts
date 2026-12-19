@@ -5,14 +5,69 @@
  * stays focused on behaviour, not DDL.
  */
 
+import type { z } from "zod";
 import type Database from "better-sqlite3";
 
 import { CandidateKind, CandidateState } from "../enums.js";
+import { StoryUrlsSchema, StorySourcesSchema } from "../schemas/storySourceSchema.js";
 
 import type { Candidate } from "../types.js";
 import type { CandidateRow } from "./types.js";
 
+export const ACTIVE_ISSUE_MEMBER = `EXISTS (
+  SELECT 1 FROM digest_members m JOIN digest_issues i ON m.issue_id=i.id
+  WHERE m.candidate_id=candidates.id AND i.status IN ('sending','uncertain')
+  UNION ALL SELECT 1 FROM channel_pending p WHERE p.candidate_id=candidates.id
+)`;
+
 export const SCHEMA = `
+  CREATE TABLE IF NOT EXISTS channel_issues (
+    slot TEXT PRIMARY KEY,
+    status TEXT NOT NULL CHECK(status IN ('sending','uncertain','published')),
+    message_id INTEGER,
+    created_at TEXT NOT NULL DEFAULT (datetime('now'))
+  );
+  CREATE TABLE IF NOT EXISTS channel_receipts (
+    slot TEXT PRIMARY KEY REFERENCES channel_issues(slot) ON DELETE CASCADE,
+    format TEXT NOT NULL CHECK(format IN ('rich','text'))
+  );
+  CREATE TABLE IF NOT EXISTS channel_pending (
+    id INTEGER PRIMARY KEY AUTOINCREMENT,
+    slot TEXT NOT NULL REFERENCES channel_issues(slot) ON DELETE CASCADE,
+    candidate_id INTEGER NOT NULL UNIQUE,
+    fallback_position INTEGER,
+    link_keys TEXT NOT NULL
+  );
+  CREATE INDEX IF NOT EXISTS channel_pending_slot ON channel_pending(slot);
+  CREATE TABLE IF NOT EXISTS channel_members (
+    slot TEXT NOT NULL REFERENCES channel_issues(slot),
+    candidate_id INTEGER NOT NULL,
+    dedup_key TEXT NOT NULL,
+    url TEXT NOT NULL,
+    position INTEGER NOT NULL,
+    PRIMARY KEY(slot,candidate_id),
+    UNIQUE(slot,position)
+  );
+  CREATE TABLE IF NOT EXISTS digest_issues (
+    id INTEGER PRIMARY KEY,
+    day TEXT NOT NULL,
+    request_key TEXT NOT NULL,
+    status TEXT NOT NULL CHECK(status IN ('sending','uncertain','published','failed')),
+    post_json TEXT NOT NULL,
+    post_id TEXT UNIQUE,
+    created_at TEXT NOT NULL DEFAULT (datetime('now'))
+  );
+  CREATE UNIQUE INDEX IF NOT EXISTS digest_active_day ON digest_issues(day) WHERE status!='failed';
+  CREATE TABLE IF NOT EXISTS digest_members (
+    issue_id INTEGER NOT NULL REFERENCES digest_issues(id),
+    candidate_id INTEGER NOT NULL,
+    dedup_key TEXT NOT NULL,
+    url TEXT NOT NULL,
+    position INTEGER,
+    PRIMARY KEY(issue_id,candidate_id),
+    UNIQUE(issue_id,position)
+  );
+  CREATE INDEX IF NOT EXISTS digest_candidate ON digest_members(candidate_id);
   CREATE TABLE IF NOT EXISTS candidates (
     id            INTEGER PRIMARY KEY AUTOINCREMENT,
     dedup_key     TEXT UNIQUE NOT NULL,
@@ -75,9 +130,11 @@ export const MIGRATIONS = [
   `ALTER TABLE candidates ADD COLUMN source_html TEXT`,
   // Channel digest queue (2026-10-01): the post's own publish time (ms) for the
   // 24 h age-out, and views ÷ the median of its channel page, refreshed by
-  // every sweep while the post waits. Other kinds leave both NULL.
+  // every sweep while the post waits. News also use published_at to break ranking ties.
   `ALTER TABLE candidates ADD COLUMN published_at INTEGER`,
   `ALTER TABLE candidates ADD COLUMN view_score REAL`,
+  `ALTER TABLE candidates ADD COLUMN external_urls TEXT`,
+  `ALTER TABLE candidates ADD COLUMN related_sources TEXT`,
 ];
 
 /**
@@ -118,6 +175,16 @@ function toKind(value: string): CandidateKind {
     : CandidateKind.News;
 }
 
+function storyColumn<T>(raw: string | null | undefined, schema: z.ZodType<T>, empty: T): T {
+  if (!raw) return empty;
+  try {
+    return schema.parse(JSON.parse(raw));
+  } catch {
+    console.warn("[store] Invalid stored story metadata; keeping the primary material");
+    return empty;
+  }
+}
+
 export function mapRow(row: CandidateRow): Candidate {
   return {
     id: row.id,
@@ -129,6 +196,8 @@ export function mapRow(row: CandidateRow): Candidate {
     snippet: row.snippet,
     imageUrls: row.image_urls,
     sourceHtml: row.source_html,
+    externalUrls: storyColumn(row.external_urls, StoryUrlsSchema, []),
+    relatedSources: storyColumn(row.related_sources, StorySourcesSchema, []),
     kind: toKind(row.kind),
     autoPublish: row.auto_publish === 1,
     state: row.state as CandidateState,
@@ -136,6 +205,7 @@ export function mapRow(row: CandidateRow): Candidate {
     tgMessageId: row.tg_message_id,
     blogPostId: row.blog_post_id,
     error: row.error,
+    publishedAt: row.published_at,
     createdAt: row.created_at,
     updatedAt: row.updated_at,
   };

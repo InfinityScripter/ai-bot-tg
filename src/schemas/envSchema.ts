@@ -1,6 +1,10 @@
 import { z } from "zod";
 
 import { ProviderName, RelevanceMode } from "../enums.js";
+import {
+  DEFAULT_X_ACCOUNTS,
+  DEFAULT_REDDIT_COMMUNITIES,
+} from "../socialSources/defaultSocialSources.js";
 
 /**
  * Zod schema for the environment entity. Parsed once at config load; a
@@ -146,6 +150,24 @@ export const EnvSchema = z
     CHAT_REPLY_TIMEOUT_MS: z.coerce.number().int().positive().default(90_000),
     /** Optional CSV override of the default feed list. */
     RSS_FEEDS: z.string().optional(),
+    /** Public social sources supplement RSS; an empty CSV disables the platform. */
+    X_SOURCE_ACCOUNTS: z
+      .string()
+      .default(DEFAULT_X_ACCOUNTS.join(","))
+      .refine(
+        (csv) =>
+          !csv.trim() ||
+          csv.split(",").every((handle) => /^@?[a-z0-9_]{1,15}$/i.test(handle.trim())),
+        "X_SOURCE_ACCOUNTS must contain comma-separated account handles",
+      ),
+    REDDIT_SOURCE_COMMUNITIES: z
+      .string()
+      .default(DEFAULT_REDDIT_COMMUNITIES.join(","))
+      .refine(
+        (csv) =>
+          !csv.trim() || csv.split(",").every((handle) => /^[a-z0-9_]{2,21}$/i.test(handle.trim())),
+        "REDDIT_SOURCE_COMMUNITIES must contain comma-separated community names",
+      ),
     /**
      * Optional CSV override of the Telegram source channels (see
      * src/feeds/defaultChannels.ts). "@" optional; a leading "!" marks a
@@ -247,6 +269,9 @@ export const EnvSchema = z
      * changes no behavior (repo convention). The blog-admin autoPublishNews
      * master switch still decides auto-publish vs an owner preview card.
      */
+    DIGEST_X_THREADS: z.enum(["on", "off"]).default("off"),
+    DIGEST_EDITORIAL: z.enum(["on", "off"]).default("off"),
+    DIGEST_ARTICLE_HOSTS: z.string().default(""),
     DIGEST_POSTS: z.enum(["on", "off"]).default("off"),
     /** Max queued items included in one daily digest (newest first). */
     DIGEST_MAX_ITEMS: z.coerce.number().int().positive().default(16),

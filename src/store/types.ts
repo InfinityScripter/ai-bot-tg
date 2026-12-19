@@ -28,6 +28,8 @@ export interface CandidateRow {
   snippet: string | null;
   image_urls: string | null;
   source_html: string | null;
+  external_urls?: string | null;
+  related_sources?: string | null;
   kind: string;
   auto_publish: number;
   state: string;
@@ -35,6 +37,7 @@ export interface CandidateRow {
   tg_message_id: number | null;
   blog_post_id: string | null;
   error: string | null;
+  published_at: number | null;
   created_at: string;
   updated_at: string;
 }

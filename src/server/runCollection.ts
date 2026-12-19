@@ -1,7 +1,10 @@
 import { CONFIG } from "../config.js";
 import { RelevanceMode } from "../enums.js";
+import { isReleaseItem } from "../llm/detectRelease.js";
+import { assessStory } from "../bot/editorialRanking.js";
 import { emitRelevanceDecisions } from "../auditEmit.js";
 import { detectKind, filterRelevant } from "../llm/index.js";
+import { mergeFeedStories } from "../feeds/mergeFeedStories.js";
 import { fetchAllFeeds, parseKeywords, curateForQueue } from "../feeds/index.js";
 
 import type { CandidateStore } from "../store/index.js";
@@ -72,7 +75,7 @@ export async function runCollection(
   // Without these, mode='on' fired HUNDREDS of SERIAL LLM calls per run (the
   // big AI feed set), which made /fetch crawl and could stall it outright when
   // the model was slow. insertCollected still dedups as a race backstop.
-  const unseen = curated.filter((item) => !store.isSeen(item.dedupKey));
+  const unseen = curateForQueue(mergeFeedStories(curated, store), [], []);
   summary.afterDedup = unseen.length;
   const classifyBudget = Math.max(CONFIG.MAX_PER_RUN * 4, 40);
   const toClassify = unseen.slice(0, classifyBudget);
@@ -89,8 +92,24 @@ export async function runCollection(
   // unsafe: a restart during candidate #1 would leave #2…N marked seen but never
   // processed. Decide kind BEFORE insert because news/release share one dedup key.
   const remaining = Math.max(0, CONFIG.MAX_PER_RUN - recovered.length);
-  for (let i = 0; i < kept.length && summary.fresh < remaining; i += 1) {
-    const item = kept[i]!;
+  const editorial = CONFIG.DIGEST_POSTS === "on" && CONFIG.DIGEST_EDITORIAL === "on";
+  const pool = editorial ? kept.slice(0, 40) : kept;
+  // Preserve release slots and cap expensive detection. Rank the other stories before admission.
+  if (editorial) {
+    const news = pool
+      .filter((item) => !isReleaseItem(item))
+      .map((item) => ({ item, score: assessStory(item.title, item.snippet, false).score }))
+      .sort((a, b) => b.score - a.score);
+    let next = 0;
+    for (const [index, item] of pool.entries())
+      if (!isReleaseItem(item)) pool[index] = news[next++]!.item;
+  }
+  for (let i = 0; i < pool.length; i += 1) {
+    const item = pool[i]!;
+    if (summary.fresh >= remaining) {
+      if (!editorial || remaining === 0) break;
+      if (isReleaseItem(item) || item.dedupKey.startsWith("whenreset:")) continue;
+    }
     const kind = await detectKind(item, store);
     const id = store.insertCollected({ ...item, kind }, true);
     if (id === null) continue;

@@ -68,6 +68,13 @@ describe("finalizeDigestPost", () => {
     expect(() => finalizeDigestPost(raw, ALLOWED)).toThrow(/меньше/);
   });
 
+  it("counts a URL once even if two sections include it", () => {
+    const post = JSON.parse(rawDigest()) as DigestPost;
+    post.sections.cases = post.sections.hot;
+    post.sections.news = [];
+    expect(() => finalizeDigestPost(JSON.stringify(post), ALLOWED)).toThrow(/меньше/);
+  });
+
   it("throws on a null reply and on invalid JSON", () => {
     expect(() => finalizeDigestPost(null, ALLOWED)).toThrow(/не вернул JSON/);
     expect(() => finalizeDigestPost("не json", ALLOWED)).toThrow(/невалидный JSON/);
@@ -86,10 +93,10 @@ describe("finalizeDigestPost", () => {
 describe("renderDigestMarkdown / toDigestRewrite", () => {
   const post = finalizeDigestPost(rawDigest(), ALLOWED);
 
-  it("renders intro, only non-empty sections, linked bullets and the footer", () => {
+  it("renders linked sections without repeating the lead or boilerplate", () => {
     const md = renderDigestMarkdown(post);
-    expect(md).toContain("Собрали самое важное в одном посте.");
-    expect(md).toContain("**🔥 Hot:**");
+    expect(md).not.toContain(post.intro);
+    expect(md).toContain("**🔥 Находка дня**");
     expect(md).toContain("**➡️ Новости:**");
     expect(md).toContain("**➡️ Полезные материалы:**");
     // Empty section is omitted entirely.
@@ -97,7 +104,7 @@ describe("renderDigestMarkdown / toDigestRewrite", () => {
     expect(md).toContain("🔹 [OpenAI выпустила X](https://ex.com/a): коротко о сути");
     // No note → no dangling dash.
     expect(md).toContain("🔹 [Docker запустила Sandboxes](https://ex.com/b)\n");
-    expect(md).toContain("пишите в комментариях");
+    expect(md).not.toContain("пишите в комментариях");
   });
 
   it("wraps into the RewriteResult publish shape with the mandatory news tag", () => {
@@ -179,7 +186,8 @@ describe("daily digest announcement", () => {
       });
       const flow = createDigestPostFlow(bot, store);
       await flow.runDigestPost();
-      for (const id of ids) expect(store.get(id)?.state).toBe(CandidateState.Published);
+      for (const id of ids.slice(0, 3)) expect(store.get(id)?.state).toBe(CandidateState.Published);
+      expect(store.get(ids[3]!)?.state).toBe(CandidateState.Skipped);
       expect(sendPhoto).toHaveBeenCalledOnce();
       const [channel, , options] = sendPhoto.mock.calls[0]! as [
         string,

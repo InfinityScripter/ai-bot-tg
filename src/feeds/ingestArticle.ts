@@ -126,13 +126,13 @@ export const ARTICLE_BODY_CHAR_LIMIT = 16_000;
  * rest. The LLM rewrite tolerates the residual noise; the cap keeps the prompt
  * bounded.
  */
-export function extractBody(html: string): string {
+export function extractBody(html: string, limit = ARTICLE_BODY_CHAR_LIMIT): string {
   const cleaned = html
     .replace(/<script\b[^>]*>[\s\S]*?<\/script>/gi, " ")
     .replace(/<style\b[^>]*>[\s\S]*?<\/style>/gi, " ")
     .replace(/<noscript\b[^>]*>[\s\S]*?<\/noscript>/gi, " ")
     .replace(/<(nav|header|footer|aside|form)\b[^>]*>[\s\S]*?<\/\1>/gi, " ");
-  return truncate(stripHtml(cleaned), ARTICLE_BODY_CHAR_LIMIT);
+  return truncate(stripHtml(cleaned), limit);
 }
 
 /**

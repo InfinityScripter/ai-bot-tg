@@ -54,15 +54,18 @@ function finalizeRelease(raw: string | null, item: FeedItem): ReleaseResult {
   if (isBlank(model) || isBlank(version)) {
     throw new NoModelInSourceError("в источнике нет названия модели или версии");
   }
-  const parsed = ReleaseSchema.safeParse(candidate);
+  // Only the feed itself owns the source URL. Ignore missing or invented model URLs.
+  const parsed = ReleaseSchema.safeParse({
+    ...(candidate as Record<string, unknown>),
+    sourceUrl: item.url,
+  });
   if (!parsed.success) {
+    const issue = parsed.error.issues[0];
     throw new Error(
-      `Ответ LLM не прошёл валидацию: ${parsed.error.issues[0]?.message ?? "unknown"}`,
+      `Ответ LLM не прошёл валидацию: ${issue?.path.join(".")} — ${issue?.message ?? "unknown"}`,
     );
   }
-  // Force the source URL to the canonical feed URL — the model must never
-  // rewrite it (a hallucinated link would break the changelog source).
-  return { ...parsed.data, sourceUrl: item.url };
+  return parsed.data;
 }
 
 /**

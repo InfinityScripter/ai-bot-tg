@@ -49,7 +49,7 @@ const NULLY = {
   vendor: "Anthropic",
   model: "Claude",
   version: "5 Sonnet",
-  releasedAt: "2026-05-20",
+  releasedAt: null,
   sourceUrl: "https://whatever.example/x",
   contextTokens: null,
   priceIn: null,
@@ -79,12 +79,33 @@ describe("extractRelease (Anthropic path)", () => {
   it("keeps null prices/context/date as null (anti-hallucination)", async () => {
     create.mockResolvedValueOnce(textResponse(JSON.stringify(NULLY)));
     const result = await extractRelease(ITEM, STORE);
+    expect(result.releasedAt).toBeNull();
     expect(result.priceIn).toBeNull();
     expect(result.priceOut).toBeNull();
     expect(result.contextTokens).toBeNull();
     expect(result.sourceName).toBeNull();
     expect(result.changes).toEqual([]);
   });
+
+  it.each([null, undefined])(
+    "uses the feed URL even when the model gives %s",
+    async (sourceUrl) => {
+      create.mockResolvedValueOnce(textResponse(JSON.stringify({ ...FULL, sourceUrl })));
+      expect(await extractRelease(ITEM, STORE)).toEqual({ ...FULL, sourceUrl: ITEM.url });
+    },
+  );
+
+  it.each([undefined, "yesterday", "2026-02-31"])(
+    "keeps the identity without a reliable date (%s)",
+    async (releasedAt) => {
+      create.mockResolvedValueOnce(textResponse(JSON.stringify({ ...FULL, releasedAt })));
+      expect(await extractRelease({ ...ITEM, publishedAt: Date.now() }, STORE)).toEqual({
+        ...FULL,
+        releasedAt: null,
+        sourceUrl: ITEM.url,
+      });
+    },
+  );
 
   it("defaults changes to [] when the field is absent from the output", async () => {
     const { changes: _changes, ...noChanges } = NULLY;
@@ -114,7 +135,7 @@ describe("extractRelease (Anthropic path)", () => {
     const error = await extractRelease(ITEM, STORE).catch((err: unknown) => err);
     expect(error).toBeInstanceOf(Error);
     expect(error).not.toBeInstanceOf(NoModelInSourceError);
-    expect((error as Error).message).toMatch(/валидаци/i);
+    expect((error as Error).message).toMatch(/валидаци.*vendor/i);
   });
 
   it.each([

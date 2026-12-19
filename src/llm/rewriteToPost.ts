@@ -52,7 +52,12 @@ function mockRewrite(item: FeedItem): RewriteResult {
 
 /** Extracts prose-link candidates owned by the input item. */
 function sourceUrls(item: FeedItem): string[] {
-  return [item.url, ...extractHttpUrls(item.snippet)].filter(Boolean);
+  return [
+    item.url,
+    ...extractHttpUrls(item.snippet),
+    ...(item.externalUrls ?? []),
+    ...(item.relatedSources ?? []).flatMap((source) => [source.url, ...source.externalUrls]),
+  ].filter(Boolean);
 }
 
 /** Adds attribution, then sanitizes the complete Markdown including metadata. */

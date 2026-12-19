@@ -16,8 +16,7 @@ import type { IssueOutcome, AssembledIssue } from "./types.js";
  *    the slot is recorded (no resend), the owner checks the channel;
  *  - anything else (429, 403, a failed text fallback): not posted. Posts go
  *    back to the queue, the owner is told.
- * Once the send succeeded nothing below it may undo it: the slot is recorded
- * first and the bookkeeping is logged, not thrown.
+ * Keep the pre-send slot reservation on local failure. Never retry a delivered issue.
  */
 export async function publishIssue(
   store: CandidateStore,
@@ -34,7 +33,14 @@ export async function publishIssue(
     return { ok: false, outcome: "TELEGRAM_CHANNEL_ID не задан" };
   }
   const ids = article.items.map((item) => item.candidateId);
-  if (store.channelQueue.claim(ids) !== ids.length) {
+  if (
+    !store.channelQueue.reserve(
+      slot.key,
+      ids,
+      issue.fallbackText ? issue.fallbackItems.map((item) => item.candidateId) : [],
+      article.items.map((item) => item.linkKeys),
+    )
+  ) {
     await tell(`⚠️ Очередь выпуска «${slot.title}» изменилась до отправки, выпуск не отправлен.`);
     return { ok: false, outcome: "очередь изменилась до отправки" };
   }
@@ -43,47 +49,52 @@ export async function publishIssue(
     sent = await deliverArticle(chatId, article, issue.fallbackText);
   } catch (err) {
     const message = err instanceof Error ? err.message : String(err);
-    if (err instanceof PublishError && err.maybePosted) {
-      store.channelQueue.setLastSlot(slot.key);
+    if (!(err instanceof PublishError) || err.maybePosted) {
       try {
-        for (const id of ids) store.setState(id, CandidateState.NeedsVerification, message);
+        store.channelQueue.settle(slot.key, null, [], () => {
+          for (const id of ids) store.setState(id, CandidateState.NeedsVerification, message);
+        });
       } catch (stateErr) {
         console.error(
           `[digest-issue] ${slot.key} may be in the channel, parking the posts failed: ${String(stateErr)}`,
         );
       }
       await tell(
-        `❓ Выпуск «${slot.title}» не подтверждён: ${message}\n\nОн МОГ выйти. Проверьте канал: повторно бот его не отправит.`,
+        `❓ Выпуск «${slot.title}» не подтверждён: ${message}\n\nОн МОГ выйти. Проверьте канал: повторно бот его не отправит. Для сверки — /channelissues.`,
       );
       return { ok: false, outcome: "не подтверждён, проверьте канал" };
     }
-    store.channelQueue.requeue(ids);
+    store.channelQueue.reject(slot.key, ids);
     await tell(`⚠️ Выпуск «${slot.title}» не отправлен: ${message}\nНовости остались в очереди.`);
     return { ok: false, outcome: `не отправлен: ${message}` };
   }
-  store.channelQueue.setLastSlot(slot.key);
   const delivered = sent.rejected !== null ? issue.fallbackItems : article.items;
-  const deliveredIds = new Set(delivered.map((item) => item.candidateId));
+  const deliveredIds = delivered.map((item) => item.candidateId);
   try {
-    store.channelQueue.requeue(ids.filter((id) => !deliveredIds.has(id)));
+    store.channelQueue.settle(slot.key, sent.messageId, deliveredIds, () => {
+      store.channelQueue.requeue(ids.filter((id) => !deliveredIds.includes(id)));
+      for (const id of deliveredIds) store.setPublished(id, `tg:${sent.messageId}`);
+      store.markSeenKeys(delivered.flatMap((item) => item.linkKeys));
+    });
   } catch (err) {
     console.error(
-      `[digest-issue] ${slot.key} is in the channel, returning the undelivered posts to the queue failed: ${String(err)}`,
+      `[digest-issue] ${slot.key} sent as ${sent.messageId}, local commit failed: ${String(err)}`,
     );
-  }
-  try {
-    for (const item of delivered) store.setPublished(item.candidateId, `tg:${sent.messageId}`);
-  } catch (err) {
-    console.error(
-      `[digest-issue] ${slot.key} is in the channel, marking the posts published failed: ${String(err)}`,
+    try {
+      store.channelQueue.recovery.park(
+        slot.key,
+        sent.messageId,
+        sent.rejected === null ? "rich" : "text",
+      );
+    } catch (parkError) {
+      console.error(
+        `[digest-issue] ${slot.key} recovery deferred to restart: ${String(parkError)}`,
+      );
+    }
+    await tell(
+      `⚠️ Выпуск «${slot.title}» отправлен (№${sent.messageId}), но сохранить состав не удалось. Повторная отправка заблокирована. Для сверки — /channelissues.`,
     );
-  }
-  try {
-    store.markSeenKeys(delivered.flatMap((item) => item.linkKeys));
-  } catch (err) {
-    console.error(
-      `[digest-issue] ${slot.key} is in the channel, marking the link keys seen failed: ${String(err)}`,
-    );
+    return { ok: false, outcome: "отправлен, состав не сохранён" };
   }
   if (sent.rejected === null)
     return { ok: true, outcome: `опубликован (${newsCount(delivered.length)})` };

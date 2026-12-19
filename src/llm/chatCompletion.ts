@@ -62,7 +62,11 @@ async function completeWithAnthropic(model: string, req: ChatJsonRequest): Promi
       system: [{ type: "text", text: req.system, cache_control: { type: "ephemeral" } }],
       messages: [{ role: "user", content: req.user }],
     },
-    { timeout: CONFIG.LLM_TIMEOUT_MS, maxRetries: CONFIG.LLM_MAX_RETRIES },
+    {
+      timeout: CONFIG.LLM_TIMEOUT_MS,
+      maxRetries: req.maxRetries ?? CONFIG.LLM_MAX_RETRIES,
+      ...(req.signal && { signal: req.signal }),
+    },
   );
 
   // 'refusal' may not be in this SDK version's StopReason union — compare as a
@@ -70,12 +74,17 @@ async function completeWithAnthropic(model: string, req: ChatJsonRequest): Promi
   if ((response.stop_reason as string) === "refusal") {
     throw new Error(`Claude отказался ${req.refusalLabel} (refusal).`);
   }
+  req.onUsage?.(response.usage?.input_tokens, response.usage?.output_tokens);
   return extractText(response);
 }
 
 interface OpenAIChatResponse {
   choices?: { message?: { content?: string }; finish_reason?: string }[];
-  usage?: { completion_tokens?: number; completion_tokens_details?: { reasoning_tokens?: number } };
+  usage?: {
+    prompt_tokens?: number;
+    completion_tokens?: number;
+    completion_tokens_details?: { reasoning_tokens?: number };
+  };
 }
 
 /**
@@ -99,7 +108,9 @@ async function completeWithOpenAICompat(
   try {
     response = await fetch(chatUrl(spec), {
       method: "POST",
-      signal: AbortSignal.timeout(CONFIG.LLM_TIMEOUT_MS),
+      signal: req.signal
+        ? AbortSignal.any([req.signal, AbortSignal.timeout(CONFIG.LLM_TIMEOUT_MS)])
+        : AbortSignal.timeout(CONFIG.LLM_TIMEOUT_MS),
       headers: {
         "Content-Type": "application/json",
         Authorization: `Bearer ${spec.apiKey()}`,
@@ -126,6 +137,7 @@ async function completeWithOpenAICompat(
   }
 
   const data = (await response.json()) as OpenAIChatResponse;
+  req.onUsage?.(data.usage?.prompt_tokens, data.usage?.completion_tokens);
   const choice = data.choices?.[0];
   const content = choice?.message?.content ?? "";
   // A reasoning model can spend the whole max_tokens thinking and stop before

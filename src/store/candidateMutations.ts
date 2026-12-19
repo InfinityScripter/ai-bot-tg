@@ -7,6 +7,7 @@
 
 import type Database from "better-sqlite3";
 
+import { ACTIVE_ISSUE_MEMBER } from "./candidateSchema.js";
 import { CandidateKind, CandidateState } from "../enums.js";
 
 import type { FeedItem, RewriteResult, ReleaseBundle, ChannelRetell } from "../types.js";
@@ -22,31 +23,38 @@ export function insertCollected(
   item: FeedItem,
   autoPublish = false,
 ): number | null {
-  const prunedSeen = db.prepare("SELECT 1 FROM seen_keys WHERE dedup_key = ?").get(item.dedupKey);
-  if (prunedSeen) return null;
+  if (db.prepare("SELECT 1 FROM seen_keys WHERE dedup_key = ?").get(item.dedupKey)) return null;
 
-  const info = db
-    .prepare(
-      `INSERT OR IGNORE INTO candidates
-         (dedup_key, source_url, source_title, feed_title, image_url, snippet, image_urls, source_html, kind, auto_publish, state)
-       VALUES (@dedupKey, @url, @title, @feedTitle, @imageUrl, @snippet, @imageUrls, @sourceHtml, @kind, @autoPublish, @state)`,
-    )
-    .run({
-      dedupKey: item.dedupKey,
-      url: item.url,
-      title: item.title,
-      feedTitle: item.feedTitle,
-      imageUrl: item.imageUrl,
-      snippet: item.snippet,
-      imageUrls: JSON.stringify(item.imageUrls ?? []),
-      sourceHtml: item.html ?? null,
-      // The item carries its kind (decided by runCollection from the release
-      // markers before insert); an unset kind defaults to 'news'.
-      kind: item.kind ?? CandidateKind.News,
-      autoPublish: autoPublish ? 1 : 0,
-      state: CandidateState.Collected,
-    });
-  return info.changes === 1 ? Number(info.lastInsertRowid) : null;
+  return db.transaction(() => {
+    const info = db
+      .prepare(
+        `INSERT OR IGNORE INTO candidates
+         (dedup_key, source_url, source_title, feed_title, image_url, snippet, image_urls, source_html, external_urls, related_sources, kind, auto_publish, published_at, state)
+       VALUES (@dedupKey, @url, @title, @feedTitle, @imageUrl, @snippet, @imageUrls, @sourceHtml, @externalUrls, @relatedSources, @kind, @autoPublish, @publishedAt, @state)`,
+      )
+      .run({
+        dedupKey: item.dedupKey,
+        url: item.url,
+        title: item.title,
+        feedTitle: item.feedTitle,
+        imageUrl: item.imageUrl,
+        snippet: item.snippet,
+        imageUrls: JSON.stringify(item.imageUrls ?? []),
+        sourceHtml: item.html ?? null,
+        externalUrls: JSON.stringify(item.externalUrls ?? []),
+        relatedSources: JSON.stringify(item.relatedSources ?? []),
+        // The item carries its kind (decided by runCollection from the release
+        // markers before insert); an unset kind defaults to 'news'.
+        kind: item.kind ?? CandidateKind.News,
+        autoPublish: autoPublish ? 1 : 0,
+        publishedAt: item.publishedAt ?? null,
+        state: CandidateState.Collected,
+      });
+    if (info.changes !== 1) return null;
+    const aliases = (item.relatedSources ?? []).map((source) => source.dedupKey);
+    markSeenKeys(db, aliases);
+    return Number(info.lastInsertRowid);
+  })();
 }
 
 /**
@@ -74,7 +82,7 @@ export function claimForPublishing(db: Database.Database, id: number): boolean {
   const info = db
     .prepare(
       `UPDATE candidates SET state = ?, updated_at = datetime('now')
-       WHERE id = ? AND state IN (?, ?)`,
+       WHERE id = ? AND state IN (?, ?) AND NOT ${ACTIVE_ISSUE_MEMBER}`,
     )
     .run(
       CandidateState.Publishing,
@@ -201,7 +209,7 @@ export function requeueDigestBatch(db: Database.Database, ids: number[]): void {
   const placeholders = ids.map(() => "?").join(", ");
   db.prepare(
     `UPDATE candidates SET state = ?, updated_at = datetime('now')
-     WHERE id IN (${placeholders}) AND state = ?`,
+     WHERE id IN (${placeholders}) AND state = ? AND NOT ${ACTIVE_ISSUE_MEMBER}`,
   ).run(CandidateState.DigestQueued, ...ids, CandidateState.Publishing);
 }
 

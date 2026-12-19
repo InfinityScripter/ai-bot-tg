@@ -20,6 +20,11 @@ const TRACKING_PARAMS = [
  * use non-URL guids).
  */
 export function canonicalizeUrl(raw: string): string {
+  return canonicalizeStoryUrl(raw).toLowerCase();
+}
+
+/** Story identity preserves case-sensitive paths and IDs; legacy ledger keys stay unchanged. */
+export function canonicalizeStoryUrl(raw: string): string {
   // Defensive: rss-parser sometimes yields a non-string link/guid (object/array).
   // Coerce anything non-string to "" so one malformed item can't crash the run.
   const value = (typeof raw === "string" ? raw : "").trim();
@@ -41,9 +46,9 @@ export function canonicalizeUrl(raw: string): string {
     url.search = sorted ? `?${sorted}` : "";
     let out = url.toString();
     if (out.endsWith("/")) out = out.slice(0, -1);
-    return out.toLowerCase();
+    return out;
   } catch {
-    return value.toLowerCase();
+    return value;
   }
 }
 

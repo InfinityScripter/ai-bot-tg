@@ -1,6 +1,7 @@
 import type Database from "better-sqlite3";
 
 import { mapRow } from "./candidateSchema.js";
+import { ChannelRecovery } from "./channelRecovery.js";
 import { insertCollected } from "./candidateMutations.js";
 import { CandidateKind, CandidateState } from "../enums.js";
 import { getRawSetting, setRawSetting } from "./storeSettings.js";
@@ -22,8 +23,11 @@ const placeholders = (ids: number[]) => ids.map(() => "?").join(", ");
 export class ChannelQueue {
   private readonly db: Database.Database;
 
+  readonly recovery: ChannelRecovery;
+
   constructor(db: Database.Database) {
     this.db = db;
+    this.recovery = new ChannelRecovery(db, this);
   }
 
   /**
@@ -118,6 +122,77 @@ export class ChannelQueue {
           WHERE kind = 'channel' AND state = ? AND id IN (${placeholders(ids)})`,
       )
       .run(CandidateState.DigestQueued, CandidateState.Publishing, ...ids);
+  }
+
+  /** Reserve a slot before Telegram I/O. A crash must not free it for another batch. */
+  reserve(slot: string, ids: number[], fallback: number[] = [], links: string[][] = []): boolean {
+    return this.db
+      .transaction(() => {
+        if (
+          !ids.length ||
+          this.lastSlot() === slot ||
+          this.db.prepare("SELECT 1 FROM channel_issues WHERE slot=?").get(slot)
+        )
+          return false;
+        if (this.claim(ids) !== ids.length) return false;
+        this.db.prepare("INSERT INTO channel_issues(slot,status) VALUES(?,'sending')").run(slot);
+        const add = this.db.prepare(
+          "INSERT INTO channel_pending(slot,candidate_id,fallback_position,link_keys) VALUES(?,?,?,?)",
+        );
+        ids.forEach((id, index) => {
+          const position = fallback.indexOf(id);
+          add.run(slot, id, position < 0 ? null : position, JSON.stringify(links[index] ?? []));
+        });
+        return true;
+      })
+      .immediate();
+  }
+
+  reject(slot: string, ids: number[]): void {
+    this.db
+      .transaction(() => {
+        const removed = this.db
+          .prepare("DELETE FROM channel_issues WHERE slot=? AND status='sending'")
+          .run(slot);
+        if (removed.changes) {
+          this.db.prepare("DELETE FROM settings WHERE key=? AND value=?").run(LAST_SLOT_KEY, slot);
+          this.requeue(ids);
+        }
+      })
+      .immediate();
+  }
+
+  /** The synchronous callback writes candidate states and link keys in this transaction. */
+  settle(slot: string, messageId: number | null, delivered: number[], record: () => void): void {
+    this.db
+      .transaction(() => {
+        const changed = this.db
+          .prepare(
+            `UPDATE channel_issues SET status=?,message_id=?
+        WHERE slot=? AND status='sending'`,
+          )
+          .run(messageId === null ? "uncertain" : "published", messageId, slot);
+        if (!changed.changes) throw new Error("Потерян резерв выпуска");
+        if (messageId !== null)
+          this.db.prepare("DELETE FROM channel_pending WHERE slot=?").run(slot);
+        this.setLastSlot(slot);
+        const insert = this.db
+          .prepare(`INSERT INTO channel_members(slot,candidate_id,dedup_key,url,position)
+        SELECT ?,id,dedup_key,source_url,? FROM candidates WHERE id=? AND kind='channel' AND state=?`);
+        delivered.forEach((id, index) => {
+          if (!insert.run(slot, index, id, CandidateState.Publishing).changes)
+            throw new Error("Состав выпуска изменился");
+        });
+        record();
+      })
+      .immediate();
+  }
+
+  delivered(slot: string): number[] {
+    const rows = this.db
+      .prepare("SELECT candidate_id FROM channel_members WHERE slot=? ORDER BY position")
+      .all(slot) as { candidate_id: number }[];
+    return rows.map((row) => row.candidate_id);
   }
 
   lastSlot(): string | null {

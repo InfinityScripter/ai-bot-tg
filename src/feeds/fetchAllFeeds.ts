@@ -1,6 +1,7 @@
 import { resolveFeeds } from "./defaultFeeds.js";
 import { fetchOgImage } from "./scrapeOgImage.js";
 import { mapFeed, rssParser } from "./parseFeed.js";
+import { fetchSocialSources } from "../socialSources/fetchSocialSources.js";
 
 import type { FeedItem } from "../types.js";
 
@@ -8,8 +9,11 @@ import type { FeedItem } from "../types.js";
  * Fetches every configured feed and returns combined normalised items.
  * Each feed is isolated — a failing feed is logged and skipped.
  */
-export async function fetchAllFeeds(feeds: string[] = resolveFeeds()): Promise<FeedItem[]> {
-  const results = await Promise.allSettled(feeds.map((url) => rssParser.parseURL(url)));
+export async function fetchAllFeeds(feeds?: string[]): Promise<FeedItem[]> {
+  // Explicit feed lists remain RSS-only (callers/tests asking for just those URLs).
+  const social = feeds === undefined ? fetchSocialSources() : Promise.resolve([]);
+  const urls = feeds ?? resolveFeeds();
+  const results = await Promise.allSettled(urls.map((url) => rssParser.parseURL(url)));
 
   const items: FeedItem[] = [];
   results.forEach((result, idx) => {
@@ -17,7 +21,7 @@ export async function fetchAllFeeds(feeds: string[] = resolveFeeds()): Promise<F
       items.push(...mapFeed(result.value));
     } else {
       // eslint-disable-next-line no-console
-      console.warn(`[feeds] failed to parse ${feeds[idx]}: ${String(result.reason)}`);
+      console.warn(`[feeds] failed to parse ${urls[idx]}: ${String(result.reason)}`);
     }
   });
 
@@ -29,5 +33,5 @@ export async function fetchAllFeeds(feeds: string[] = resolveFeeds()): Promise<F
     }),
   );
 
-  return items;
+  return [...items, ...(await social)];
 }
