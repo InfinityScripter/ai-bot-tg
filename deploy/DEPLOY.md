@@ -92,15 +92,25 @@ ExecStart=/usr/bin/npx tsx /opt/blog-app/ai-bot-tg/src/index.ts
 (or `/usr/bin/node --import tsx .../src/index.ts` — verify the node/tsx paths
 with `which node` / `npx tsx --version` on the box.)
 
-**B. Build to JS first (no tsx at runtime):**
+**B. Build to JS with esbuild (recommended on 1 GiB VDS — no tsx at runtime, saves ~50 MiB):**
 
 ```bash
-sudo -u www-data npm run build      # emits dist/
+npm run build:prod      # emits dist/index.js (keeps ../../assets/ depth intact)
 ```
 
 ```ini
-ExecStart=/usr/bin/node /opt/blog-app/ai-bot-tg/dist/src/index.js
+ExecStart=/usr/bin/node /opt/blog-app/ai-bot-tg/dist/index.js
 ```
+
+Note: do not use `npm run build` (`tsc`) for runtime on the VDS — it peaks at ~340 MiB RAM and emits `dist/src/index.js`, shifting `import.meta.url` relative paths so `../../assets/` cover fonts are missed. For an existing production box whose unit runs as `root`, apply the drop-in instead of overwriting the unit file:
+
+```bash
+mkdir -p /etc/systemd/system/blog-newsbot.service.d
+cp /opt/blog-app/ai-bot-tg/deploy/blog-newsbot-memory.conf /etc/systemd/system/blog-newsbot.service.d/memory.conf
+systemctl daemon-reload && systemctl restart blog-newsbot
+```
+
+Always combine `daemon-reload` with `restart` in one command: reloading alone applies `MemoryMax` to the already-running process immediately.
 
 Then:
 
@@ -223,6 +233,7 @@ For a hotfix straight on the box:
 cd /opt/blog-app/ai-bot-tg
 git pull
 npm ci --omit=dev --no-audit --no-fund   # runtime-only; if deps changed
+npm run build:prod
 systemctl restart blog-newsbot
 ```
 
@@ -274,6 +285,7 @@ Or, for an immediate fix straight on the box (then reconcile `main` after):
 cd /opt/blog-app/ai-bot-tg
 git reset --hard <last-good-sha>
 npm ci --omit=dev --no-audit --no-fund
+npm run build:prod
 systemctl restart blog-newsbot
 ```
 

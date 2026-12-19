@@ -24,8 +24,9 @@ export async function collectHealth(
   const pingFn = deps.pingFn ?? pingModel;
   const fetchFn = deps.fetchFn ?? fetch;
   const uptimeSec = deps.uptimeSec ?? (() => process.uptime());
+  const memoryUsage = deps.memoryUsage ?? (() => process.memoryUsage());
 
-  const checks = [processCheck(uptimeSec), scheduleCheck(deps.nextRun)];
+  const checks = [processCheck(uptimeSec, memoryUsage), scheduleCheck(deps.nextRun)];
 
   const [provider, blog, humanizer] = await Promise.all([
     checkProvider(store, pingFn),

@@ -47,16 +47,16 @@ jobs:
             fi
             git fetch --all
             git reset --hard origin/main
-            # Runtime-only install: the bot runs via tsx (no build step on the VDS),
-            # so it needs ONLY the dependencies + tsx — NOT the dev toolchain
-            # (eslint/prettier/vitest/typescript, ~230 extra packages). Installing
-            # the full tree on the small VDS triggered npm's "Exit handler never
-            # called!" OOM-adjacent teardown error. --omit=dev cuts the install to
-            # ~92 packages (lint/test still run on the GitHub-hosted runner).
+            # Runtime-only install: skips the dev toolchain (eslint/prettier/vitest/typescript,
+            # ~230 extra packages) whose full install triggered npm's "Exit handler never
+            # called!" OOM-adjacent teardown error on this 1 GiB VDS.
             npm ci --omit=dev --no-audit --no-fund
             # npm on this box has exited 0 with an incomplete tree before — verify
             # every production dep resolves BEFORE touching the running service.
             npm ls --omit=dev --depth=0
+            # Compile src/ to dist/ via esbuild (~80 MiB peak, <1 s; tsc peaks at ~340 MiB)
+            # so the systemd unit can run plain `node dist/index.js` without tsx overhead.
+            npm run build:prod
             systemctl restart blog-newsbot
             # `status` right after restart lies during a crash loop — give the bot
             # a moment to die, then require it to still be active.

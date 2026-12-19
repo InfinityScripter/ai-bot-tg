@@ -26,4 +26,6 @@ export interface HealthDeps {
   nextRun?: () => Date | null;
   /** Process uptime in seconds; defaults to process.uptime. */
   uptimeSec?: () => number;
+  /** Process memory snapshot; defaults to process.memoryUsage. */
+  memoryUsage?: () => NodeJS.MemoryUsage;
 }

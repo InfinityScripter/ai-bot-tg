@@ -89,11 +89,20 @@ export async function checkHumanizer(fetchFn: typeof fetch): Promise<HealthCheck
     : { name, ok: false, detail: `последний прогон ${at} не прошёл: ${last.error}` };
 }
 
-export function processCheck(uptimeSec: () => number): HealthCheck {
+/** Formats process memory usage in MiB so RSS vs JS heap growth is visible from /health. */
+export function formatMemory(mem: NodeJS.MemoryUsage): string {
+  const mib = (bytes: number) => Math.max(0, Math.round(bytes / 1_048_576));
+  return `память ${mib(mem.rss)} МБ (куча ${mib(mem.heapUsed)}/${mib(mem.heapTotal)} МБ, вне кучи ${mib(mem.external)} МБ)`;
+}
+
+export function processCheck(
+  uptimeSec: () => number,
+  memoryUsage: () => NodeJS.MemoryUsage = () => process.memoryUsage(),
+): HealthCheck {
   return {
     name: "Процесс",
     ok: true,
-    detail: `аптайм ${formatUptime(uptimeSec())}, node ${process.version}`,
+    detail: `аптайм ${formatUptime(uptimeSec())}, node ${process.version}, ${formatMemory(memoryUsage())}`,
   };
 }
 
