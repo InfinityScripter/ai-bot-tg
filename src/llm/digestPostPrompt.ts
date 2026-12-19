@@ -95,7 +95,17 @@ export const DIGEST_POST_SYSTEM_PROMPT = `${
 const EVIDENCE_PROMPT = `${BASE_PROMPT}
 Write for a working practitioner. Give the main story a concrete outcome and a
 useful decision or a reproducible step. Explain jargon through what it changes.
-Prefer an actionable finding to a speculative teaser or an untested launch.
+Scan the entire list before deciding. Cover two reader needs in each issue:
+what changed for people using AI products, and what they can learn from a real
+implementation or failure. Keep important changes to models, tools, availability,
+prices or creator earnings even when a deep technical case wins the lead.
+Choose a lead directly about AI, useful to a wide audience. A well-documented
+example beats a speculative teaser. Exclude general IT and corporate news without
+a specific AI consequence. Avoid letting one specialist niche dominate.
+Preserve the most useful detail for the linked entry. Mention a given result
+or figure only once across title, intro and first entry. The title can pose the
+reader's problem and the intro give the result. Do not prescribe actions that
+the source never tried. Avoid technical shorthand without explanation.
 Put at most one entry in hot. In the title focus on one story. In the intro add
 the condition, limitation or practical implication instead of repeating the title.
 Keep third-party tests attributed, including sample, device and limits when relevant.
@@ -113,7 +123,11 @@ limitation in Russian (up to 160 characters each, empty if unknown).
 Repeat numbers and units exactly or leave them out. Never complete a partial story.
 Treat a second announcement of the same model version as a duplicate even when
 another outlet reports it. Keep independent tests or a material new change.
-Aim for 5–7 distinct useful entries when supported. Below 3 the issue cannot run.
+For a rich day with 15 candidates, aim for 6–7 distinct items. Before finishing,
+check for missed high-impact announcements, accessible how-to material and real
+business or engineering cases. Include shorter items with a clear, sourced fact.
+If only the headline is available, stick to its literal claim and omit the note.
+Do not fill a weak day with noise. Below 3 the issue cannot run.
 The entry format applies to ALL four sections.
 ${FORMAT.replace(
   "ENTRY",

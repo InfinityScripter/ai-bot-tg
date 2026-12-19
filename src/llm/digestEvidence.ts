@@ -95,6 +95,7 @@ function facts(source: string): string[] {
       /^с\s+\p{L}/iu.test(rest) &&
       (scale ||
         /[a-zA-Z]-?$/u.test(left) ||
+        /(?:сходство|сходства|совпадение|корреляция|корреляции)$/iu.test(left) ||
         /^с\s+(интервал|нул[яе]|помощ|уч[её]том|поддержк)/iu.test(rest))
     )
       suffix = "";

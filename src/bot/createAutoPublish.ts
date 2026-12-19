@@ -3,10 +3,10 @@ import type { Bot, InlineKeyboard } from "grammy";
 import { CONFIG } from "../config.js";
 import { logEditError } from "./edit.js";
 import { crossPostToChannel } from "../blog/index.js";
+import { ReleaseToNewsError } from "./duplicateRelease.js";
 import { CandidateKind, CandidateState } from "../enums.js";
 import { rawKeyboard, previewKeyboard } from "./keyboards.js";
 import { processClaimedCandidateAutomatically } from "./candidateActions.js";
-import { ReleaseToNewsError } from "./duplicateRelease.js";
 
 import type { Candidate } from "../types.js";
 import type { CandidateStore } from "../store/index.js";
