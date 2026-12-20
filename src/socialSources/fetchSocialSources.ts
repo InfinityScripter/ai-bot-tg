@@ -52,7 +52,7 @@ export async function fetchSocialSources(
   const x = sources.filter((source) => source.kind === TrialSourceKind.X);
   const reddit = sources.filter((source) => source.kind === TrialSourceKind.Reddit);
   const [xResults, redditResults] = await Promise.all([
-    mapLimited(x, 3, read),
+    mapLimited(x, 1, read),
     Promise.all(reddit.map(read)),
   ]);
   for (const warning of warnings) console.warn(warning);

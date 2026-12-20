@@ -81,3 +81,26 @@ it("isolates and cools down a failed account while retaining healthy items", asy
   await fetchSocialSources(sources, now + 60_000);
   expect(read).toHaveBeenCalledTimes(2);
 });
+
+it("waits for one X account before requesting the next while reading Reddit independently", async () => {
+  const sources = socialSourcesFor("queue_first,queue_second,queue_third", "queue_reddit");
+  let release!: () => void;
+  const gate = new Promise<void>((resolve) => {
+    release = resolve;
+  });
+  read.mockImplementationOnce(async (source) => {
+    await gate;
+    return { source, elapsedMs: 1, readCount: 0, hasMore: false, items: [] };
+  });
+  const result = fetchSocialSources(sources, Date.now());
+  const started = read.mock.calls.map(([source]) => source.id);
+  release();
+  await result;
+  expect(started).toEqual(["x/queue_first", "reddit/queue_reddit"]);
+  expect(read.mock.calls.map(([source]) => source.id)).toEqual([
+    "x/queue_first",
+    "reddit/queue_reddit",
+    "x/queue_second",
+    "x/queue_third",
+  ]);
+});

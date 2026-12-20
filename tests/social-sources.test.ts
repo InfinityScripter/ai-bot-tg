@@ -41,6 +41,12 @@ describe("public X collection", () => {
             { ...post, id: "3", reposted_by: { screen_name: "OpenAIDevs" } },
             { ...post, id: "4", author: { screen_name: "someone" } },
             { type: "tombstone" },
+            {
+              ...post,
+              id: "6",
+              url: "https://x.com/OpenAIDevs/status/6",
+              created_timestamp: options.since / 1000 - 1,
+            },
           ],
           cursor: { bottom: "next-page" },
         }),
@@ -50,7 +56,7 @@ describe("public X collection", () => {
 
     const result = await fetchXTimeline(source, options);
 
-    expect(result.readCount).toBe(5);
+    expect(result.readCount).toBe(6);
     expect(result.items).toHaveLength(1);
     expect(result.hasMore).toBe(true);
     expect(result.items[0]).toMatchObject({
@@ -61,7 +67,7 @@ describe("public X collection", () => {
     });
     expect(request).toHaveBeenCalledTimes(1);
     expect(request.mock.calls[0]?.[0]).toBe(
-      "https://api.fxtwitter.com/2/profile/id:1633874951508721686/statuses",
+      "https://api.fxtwitter.com/2/profile/id:1633874951508721686/statuses?with_replies=1",
     );
     for (const [, init] of request.mock.calls) expect(init.method).toBe("GET");
   });
@@ -134,43 +140,47 @@ describe("public X collection", () => {
     expect(request.mock.calls[0]?.[0]).toContain("with_replies=1");
   });
 
-  it("backfills originals if replies crowd the page, despite an old pinned root", async () => {
-    const pin = {
-      ...post,
-      id: "6",
-      url: "https://x.com/OpenAIDevs/status/6",
-      created_timestamp: options.since / 1000 - 1,
-    };
-    const reply = {
-      ...post,
-      id: "7",
-      url: "https://x.com/OpenAIDevs/status/7",
-      text: "A continuation",
-      replying_to: { screen_name: "OpenAIDevs", status: post.id, url: post.url },
-    };
-    const request = vi
-      .fn()
-      .mockResolvedValueOnce(
-        Response.json({
-          code: 200,
-          results: [pin, reply],
-          cursor: { bottom: "next?x=1&host=other+/" },
-        }),
-      )
-      .mockResolvedValueOnce(Response.json({ code: 200, results: [post] }));
-    vi.stubGlobal("fetch", request);
-    const result = await fetchTrialSource(source, { ...options, xThreads: true });
-    expect(result.items.map((item) => item.url)).toEqual([post.url]);
-    expect(result.items[0]?.snippet).toContain("A continuation");
-    const url = new URL(request.mock.calls[1]?.[0]);
-    expect(url.origin).toBe("https://api.fxtwitter.com");
-    expect([...url.searchParams]).toEqual([
-      ["with_replies", "1"],
-      ["cursor", "next?x=1&host=other+/"],
-    ]);
-    expect(result.hasMore).toBe(false);
-    expect(request).toHaveBeenCalledTimes(2);
-  });
+  it.each([true, false])(
+    "backfills displaced originals with thread assembly set to %s",
+    async (xThreads) => {
+      const pin = {
+        ...post,
+        id: "6",
+        url: "https://x.com/OpenAIDevs/status/6",
+        created_timestamp: options.since / 1000 - 1,
+      };
+      const reply = {
+        ...post,
+        id: "7",
+        url: "https://x.com/OpenAIDevs/status/7",
+        text: "A continuation",
+        replying_to: { screen_name: "OpenAIDevs", status: post.id, url: post.url },
+      };
+      const request = vi
+        .fn()
+        .mockResolvedValueOnce(
+          Response.json({
+            code: 200,
+            results: [pin, reply],
+            cursor: { bottom: "next?x=1&host=other+/" },
+          }),
+        )
+        .mockResolvedValueOnce(Response.json({ code: 200, results: [post] }));
+      vi.stubGlobal("fetch", request);
+      const result = await fetchTrialSource(source, { ...options, xThreads });
+      expect(result.items.map((item) => item.url)).toEqual([post.url]);
+      if (xThreads) expect(result.items[0]?.snippet).toContain("A continuation");
+      else expect(result.items[0]?.snippet).toBe(post.text);
+      const url = new URL(request.mock.calls[1]?.[0]);
+      expect(url.origin).toBe("https://api.fxtwitter.com");
+      expect([...url.searchParams]).toEqual([
+        ["with_replies", "1"],
+        ["cursor", "next?x=1&host=other+/"],
+      ]);
+      expect(result.hasMore).toBe(false);
+      expect(request).toHaveBeenCalledTimes(2);
+    },
+  );
 
   it("uses at most two pages, ignores repeated roots and keeps the remaining cursor visible", async () => {
     const older = {
@@ -214,18 +224,59 @@ describe("public X collection", () => {
     }
   });
 
-  it("keeps verified public roots if the replies timeline fails", async () => {
+  it("retries the replies timeline after a pause and spends no third request on pagination", async () => {
+    const reply = {
+      ...post,
+      id: "2",
+      url: "https://x.com/OpenAIDevs/status/2",
+      text: "A correction",
+      replying_to: { status: post.id, url: post.url, screen_name: "OpenAIDevs" },
+    };
     const request = vi
       .fn()
       .mockResolvedValueOnce(new Response("", { status: 500 }))
-      .mockResolvedValueOnce(Response.json({ code: 200, results: [post] }));
+      .mockResolvedValueOnce(
+        Response.json({
+          code: 200,
+          results: [post, reply],
+          cursor: { bottom: "next" },
+        }),
+      );
     vi.stubGlobal("fetch", request);
-    const result = await fetchTrialSource(source, { ...options, xThreads: true });
-    expect(result.items.map((item) => item.url)).toEqual([post.url]);
-    expect(result.warnings?.[0]).toContain("500");
-    expect(request.mock.calls[0]?.[0]).toContain("with_replies=1");
-    expect(request.mock.calls[1]?.[0]).toMatch(/\/statuses$/);
-    expect(request).toHaveBeenCalledTimes(2);
+    vi.useFakeTimers();
+    try {
+      const reading = fetchTrialSource(source, { ...options, xThreads: true, timeoutMs: 15_000 });
+      await vi.advanceTimersByTimeAsync(0);
+      expect(request).toHaveBeenCalledTimes(1);
+      await vi.advanceTimersByTimeAsync(15_000);
+      const result = await reading;
+      expect(result.items.map((item) => item.url)).toEqual([post.url]);
+      expect(result.items[0]?.snippet).toContain("A correction");
+      expect(result.warnings?.[0]).toContain("500");
+      expect(result.hasMore).toBe(true);
+      expect(request.mock.calls[0]?.[0]).toContain("with_replies=1");
+      expect(request.mock.calls[1]?.[0]).toBe(request.mock.calls[0]?.[0]);
+      expect(request).toHaveBeenCalledTimes(2);
+    } finally {
+      vi.useRealTimers();
+    }
+  });
+
+  it("does not start a second request when the shared deadline has passed", async () => {
+    vi.useFakeTimers();
+    try {
+      const request = vi.fn().mockImplementationOnce(async () => {
+        vi.setSystemTime(Date.now() + options.timeoutMs + 1);
+        return new Response("", { status: 500 });
+      });
+      vi.stubGlobal("fetch", request);
+      const reading = fetchTrialSource(source, { ...options, xThreads: true });
+      await vi.advanceTimersByTimeAsync(options.timeoutMs);
+      expect((await reading).error).toContain("500");
+      expect(request).toHaveBeenCalledTimes(1);
+    } finally {
+      vi.useRealTimers();
+    }
   });
 
   it("validates a custom public handle directly and does not promote replies", async () => {
@@ -240,7 +291,9 @@ describe("public X collection", () => {
     const result = await fetchTrialSource({ ...source, handle: "Alice" }, options);
     expect(result.error).toBeUndefined();
     expect(result.items).toEqual([]);
-    expect(request.mock.calls[0]?.[0]).toBe("https://api.fxtwitter.com/2/profile/Alice/statuses");
+    expect(request.mock.calls[0]?.[0]).toBe(
+      "https://api.fxtwitter.com/2/profile/Alice/statuses?with_replies=1",
+    );
   });
 
   it("keeps the first page when the optional backfill is rate limited", async () => {
@@ -257,7 +310,7 @@ describe("public X collection", () => {
     expect(request).toHaveBeenCalledTimes(2);
   });
 
-  it.each([401, 403, 404, 429])(
+  it.each([401, 403, 404, 429, 501])(
     "stops on HTTP %i without trying another timeline",
     async (status) => {
       const request = vi.fn().mockResolvedValue(new Response("", { status }));
@@ -268,8 +321,8 @@ describe("public X collection", () => {
     },
   );
 
-  it.each([500, 503])(
-    "uses a verified fallback on HTTP %i without promoting replies",
+  it.each([500, 502, 503, 504])(
+    "retries HTTP %i without promoting replies when thread assembly is off",
     async (status) => {
       const reply = {
         ...post,
@@ -288,6 +341,7 @@ describe("public X collection", () => {
       expect(result.warnings?.[0]).toContain(String(status));
       expect(result.items.map((item) => item.url)).toEqual([post.url]);
       expect(request.mock.calls[1]?.[0]).toContain("/statuses?with_replies=1");
+      expect(request.mock.calls[0]?.[0]).toBe(request.mock.calls[1]?.[0]);
       expect(request).toHaveBeenCalledTimes(2);
     },
   );
