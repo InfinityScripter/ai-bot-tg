@@ -13,7 +13,7 @@ import type { FeedItem } from "../types.js";
 // (RSS enclosure, Media RSS content/thumbnail) so we can use a real cover.
 export const rssParser: Parser<Record<string, unknown>, RssItem> = new Parser({
   timeout: 10_000,
-  // DeepMind defaults to gzip without this header. parseURL reads the response as plain XML.
+  // Ask for plain XML because parseURL cannot decompress gzip.
   headers: { "Accept-Encoding": "identity" },
   customFields: {
     item: [

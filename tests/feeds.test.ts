@@ -1,4 +1,6 @@
-import { it, vi, expect, describe, afterEach } from "vitest";
+import { it, vi, expect, describe, afterEach, beforeEach } from "vitest";
+
+import { DEEPMIND_FEED_URL } from "../src/feeds/defaultFeedUrls.js";
 
 // Mock rss-parser: the default export is a Parser class whose instances expose
 // parseURL. We control parseURL per-test via the shared mock below.
@@ -10,13 +12,25 @@ vi.mock("../src/socialSources/fetchSocialSources.js", () => ({
 vi.mock("rss-parser", () => ({
   default: class {
     parseURL = parseURL;
+
+    parseString = parseURL;
   },
 }));
 
 // Import AFTER the mock is registered.
 const { fetchAllFeeds } = await import("../src/feeds/index.js");
 
+beforeEach(() => {
+  // Keep the native XML reader and Open Graph lookups offline.
+  vi.stubGlobal("fetch", async (url: string) =>
+    url === DEEPMIND_FEED_URL
+      ? new Response("<rss/>", { headers: { "Content-Type": "application/xml" } })
+      : new Response("<html/>", { headers: { "Content-Type": "text/html" } }),
+  );
+});
+
 afterEach(() => {
+  vi.unstubAllGlobals();
   parseURL.mockReset();
   fetchSocialSources.mockReset();
   fetchSocialSources.mockResolvedValue([]);

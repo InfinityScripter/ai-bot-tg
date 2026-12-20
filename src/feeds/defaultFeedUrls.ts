@@ -4,6 +4,8 @@
  * is editable without touching parsing logic, and importable by tests.
  */
 
+export const DEEPMIND_FEED_URL = "https://deepmind.google/blog/rss.xml";
+
 // Russian-first TECH feeds — dev/IT, hardware, AI/ML. Chosen for delivering
 // real article BODY text (not headline-only), measured live with rss-parser;
 // bodyLen noted below is from the first item on a sample fetch. Habr exposes
@@ -23,7 +25,7 @@ export const DEFAULT_FEEDS: string[] = [
   // EN AI-frontier — all live-verified parseable via rss-parser.
   "https://export.arxiv.org/rss/cs.AI", // arXiv cs.AI abstracts, body ~1660
   "https://export.arxiv.org/rss/cs.CL", // arXiv cs.CL (NLP/LLM) abstracts, body ~1610
-  "https://deepmind.google/blog/rss.xml", // Google DeepMind blog, headline-led
+  DEEPMIND_FEED_URL, // Google DeepMind blog, headline-led
   "https://blog.google/technology/ai/rss/", // Google AI blog, ~20 items, body ~260
   "https://huggingface.co/blog/feed.xml", // Hugging Face blog, headline-led
   "https://www.microsoft.com/en-us/research/feed/", // Microsoft Research, body ~26k
