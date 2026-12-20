@@ -27,7 +27,15 @@ export function releaseKey(release: ReleaseIdentity): string {
 const TITLES: [string, RegExp][] = [
   [
     "Google",
-    /\b(?:nano\s*banana\s*\d+(?:\.\d+)*(?:\s+pro)?|gemini\s+(?:\d+(?:\.\d+)*\s+)?(?:helium|hydrogen|neon|argon|titanium|carbon|flash(?:[ -]lite)?|pro|live(?: translate)?|transcribe(?:\s+\d+)?))\b/i,
+    /\b(?:nano\s*banana\s*\d+(?:\.\d+)*(?:\s+pro)?|gemini\s+(?:\d+(?:\.\d+)*\s+)?(?:helium|hydrogen|neon|argon|titanium|carbon|flash(?:[ -]lite)?|pro))\b/i,
+  ],
+  [
+    "Google",
+    /\b(?:genie|lyria|gemini[ -](?:live(?:[ -](?:translate|duplex))?|transcribe|omni))[ -]\d+(?:\.\d+)*(?:[ -]flash(?:[ -]lite)?)?\b/i,
+  ],
+  [
+    "Google",
+    /\bgemini[ -]\d+(?:\.\d+)*[ -](?:live(?:[ -](?:translate|duplex))?|transcribe|omni)(?:[ -]flash(?:[ -]lite)?)?\b/i,
   ],
   ["OpenAI", /\bgpt[ -]?\d+(?:\.\d+)*(?:[ -](?:sol|astra|terra|mini|nano|pro|codex|luna))?\b/i],
   [
@@ -39,7 +47,7 @@ const TITLES: [string, RegExp][] = [
 ];
 
 export function headlineReleaseKey(title: string, announcementOnly = false): string | null {
-  const text = title.replace(/[‑–—]/g, "-");
+  const text = title.replace(/[‑–—]/g, "-").replace(/\s+/g, " ");
   const matches = TITLES.flatMap(([vendor, pattern]) => {
     const m = pattern.exec(text);
     if (!m) return [];
@@ -66,8 +74,18 @@ export function headlineReleaseKey(title: string, announcementOnly = false): str
   return matches.sort((a, b) => a.index - b.index)[0]?.key ?? null;
 }
 
+/** A body can repeat vendor benchmark claims without being an independent comparison. */
+export function isIndependentUpdate(text: string): boolean {
+  return /(?:как (?:я|мы) |проверил[аи]? |в моём тесте|свой тест|на сво[её]м|независим[а-я]+ тест|снизил[аи]? цен|исправил[аи]? ошибк|отозвал[аи]? |запустил[аи]? на |we tested|hands[- ]on|my test|price cut|bug fix|withdrawn|rollback|reproducing|проверяем|мой опыт|сравнили |сравниваем )/iu.test(
+    text,
+  );
+}
+
 export function isFollowUp(title: string): boolean {
-  return /(?:как (?:я|мы) |проверил[аи]? |в моём тесте|свой тест|на сво[её]м|независим[а-я]+ тест|снизил[аи]? цен|исправил[аи]? ошибк|отозвал[аи]? |запустил[аи]? на |we tested|hands[- ]on|my test|price cut|bug fix|withdrawn|rollback|reproducing|проверяем|мой опыт|обошл[аи] |обош[её]л |догнал[аи]? |обогнал[аи]? |\bvs\.?\s|\b(?:beats|outperforms)\s|сравнили |сравниваем )/iu.test(
-    title,
+  return (
+    isIndependentUpdate(title) ||
+    /(?:обошл[аи] |обош[её]л |догнал[аи]? |обогнал[аи]? |\bvs\.?\s|\b(?:beats|outperforms)\s)/iu.test(
+      title,
+    )
   );
 }

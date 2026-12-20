@@ -1,4 +1,7 @@
+import { Cron } from "croner";
 import { it, vi, expect, afterEach } from "vitest";
+
+import { CONFIG } from "../src/config.js";
 
 const jobs = new Map<string, () => Promise<void>>();
 const stop = vi.fn();
@@ -17,10 +20,18 @@ vi.mock("../src/server/createProcessCandidate.js", () => ({
   createProcessCandidate: (..._args: unknown[]) => createProcess(),
 }));
 const { scheduleWhenResetWatch } = await import("../src/server/scheduleWhenResetWatch.js");
-const fire = () => jobs.get("*/5 * * * *")!();
+const fire = () => jobs.get(CONFIG.WHENRESET_WATCH_CRON)!();
 afterEach(() => {
   vi.clearAllMocks();
   jobs.clear();
+});
+
+it("keeps a five-minute cadence clear of half-hour release and quarter-past channel sweeps", () => {
+  const schedule = new Cron(CONFIG.WHENRESET_WATCH_CRON, { timezone: "UTC", paused: true });
+  const hour = schedule.nextRuns(12, "2026-12-19T23:59:59Z");
+  expect(hour.map((date) => date.getUTCMinutes())).toEqual([
+    3, 8, 13, 18, 23, 28, 33, 38, 43, 48, 53, 58,
+  ]);
 });
 
 it("runs on startup/every5m, suppresses and redacts error streaks, survives failed owner notifications", async () => {
@@ -38,7 +49,7 @@ it("runs on startup/every5m, suppresses and redacts error streaks, survives fail
     notifyOwner,
   });
   await watch.idle();
-  expect(jobs.has("*/5 * * * *")).toBe(true);
+  expect(jobs.has(CONFIG.WHENRESET_WATCH_CRON)).toBe(true);
   expect(runWatch).toHaveBeenCalledTimes(1);
   await expect(fire()).resolves.toBeUndefined();
   expect(notifyOwner).toHaveBeenCalledTimes(1);

@@ -1,0 +1,3 @@
+{
+  "raw": "{\"skip\":false,\"emoji\":\"🔬\",\"rubric\":\"исследование\",\"title\":\"Anthropic проверили отказоустойчивость GLM-5.3\",\"html\":\"В <a href=\\\"https://www.anthropic.com/research/glm-5-3-and-the-spread-of-advanced-cyber-capabilities\\\">исследовании Anthropic</a> доля отказов GLM-5.3 в среднем по трём тестам снизилась примерно с 95% до 6%, а результаты на остальных бенчмарках почти не изменились. На ExploitBench успешными были 12% попыток разработки эксплойта, у Mythos Preview показатель составил 14%.\"}"
+}

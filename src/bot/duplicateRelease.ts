@@ -1,6 +1,11 @@
 import { CandidateState } from "../enums.js";
 import { GateFailure } from "../llm/qualityGate.js";
-import { releaseKey, isFollowUp, headlineReleaseKey } from "../llm/releaseIdentity.js";
+import { isFollowUp } from "../llm/releaseIdentity.js";
+import {
+  announcementKey,
+  candidateReleaseKey,
+  RELEASE_LOOKBACK_DAYS,
+} from "../store/candidateQueries.js";
 
 import type { Candidate } from "../types.js";
 import type { CandidateStore } from "../store/index.js";
@@ -15,29 +20,17 @@ export class ReleaseToNewsError extends Error {
   }
 }
 
-/**
- * How far back a published release blocks a repeat. A launch is covered by
- * outlets over several days (TechCrunch, then The Verge, then Habr), well
- * inside two weeks; a genuinely new version has a different name anyway.
- */
-const DUPLICATE_RELEASE_DAYS = 14;
-
-function identity(store: CandidateStore, candidate: Candidate) {
-  const release = store.getRelease(candidate)?.release;
-  return release ? releaseKey(release) : headlineReleaseKey(candidate.sourceTitle ?? "");
-}
-
 /** Automatic publication is serial. No awaits between this check and the publishing claim. */
 export function assertNewRelease(store: CandidateStore, candidate: Candidate): void {
   if (store.getRelease(candidate)?.noModel)
     throw new ReleaseToNewsError("В статье нет конкретной модели, это не релиз");
   if (isFollowUp(candidate.sourceTitle ?? ""))
     throw new ReleaseToNewsError("Самостоятельный тест или обновление модели");
-  const key = identity(store, candidate);
+  const key = candidateReleaseKey(candidate);
   if (!key) throw new GateFailure("Не удалось определить версию модели. Проверьте релиз вручную.");
   const match = store
-    .listRecentReleases(DUPLICATE_RELEASE_DAYS)
-    .find((other) => other.id !== candidate.id && identity(store, other) === key);
+    .listRecentReleases(RELEASE_LOOKBACK_DAYS)
+    .find((other) => other.id !== candidate.id && candidateReleaseKey(other) === key);
   if (!match) return;
   if (match.state !== CandidateState.Published)
     throw new GateFailure(
@@ -49,14 +42,11 @@ export function assertNewRelease(store: CandidateStore, candidate: Candidate): v
 
 /** Match explicit announcements even when the classifier routed them to the news queue. */
 export function filterLaunchRepeats(store: CandidateStore, recent: { headline: string }[]) {
-  const known = new Set(
-    store.listRecentReleases(DUPLICATE_RELEASE_DAYS).map((c) => identity(store, c)),
-  );
-  for (const entry of recent) known.add(headlineReleaseKey(entry.headline, true));
+  const known = new Set(store.listRecentReleases(RELEASE_LOOKBACK_DAYS).map(candidateReleaseKey));
+  for (const entry of recent) known.add(announcementKey(entry.headline));
   return ({ candidate }: { candidate: Candidate }) => {
     const title = candidate.sourceTitle ?? "";
-    if (isFollowUp(title)) return true;
-    const key = headlineReleaseKey(title, true);
+    const key = announcementKey(title);
     if (!key) return true;
     if (known.has(key)) return false;
     known.add(key);

@@ -28,9 +28,10 @@ const ALIASES: [RegExp, string][] = [
 ];
 
 function billingPeriod(tail: string): string {
-  const match = /^(?:\/|per\s+|в\s+|за\s+)(day|день|month|месяц|year|год|hour|час)(?!\p{L})/iu.exec(
-    tail,
-  );
+  const match =
+    /^(?:\/|per\s+|an?\s+|в\s+|за\s+)(day|день|month|месяц|year|год|hour|час)(?!\p{L})/iu.exec(
+      tail,
+    );
   if (!match) return "";
   const period = match[1]!.toLowerCase();
   if (period === "день") return "/day";
@@ -50,9 +51,22 @@ const factors = new Map([
   ["восемь", "8"],
   ["девять", "9"],
   ["десять", "10"],
+  ["одиннадцать", "11"],
+  ["двенадцать", "12"],
+  ["две", "2"],
 ]);
 
-function facts(source: string): string[] {
+function tokenPeriod(tail: string): string {
+  const match =
+    /^(?:\/\s*|per\s+|в\s+)([sс]|сек(?:унду)?|seconds?|min(?:ute)?s?|мин(?:уту)?|hours?|час)(?!\p{L})/iu.exec(
+      tail,
+    );
+  if (!match) return "";
+  if (/^[sс]/iu.test(match[1]!)) return "/s";
+  return /^[mм]/iu.test(match[1]!) ? "/min" : "/hour";
+}
+
+function facts(source: string, expandModelSizes = false): string[] {
   const values: string[] = [];
   const text = source
     .replace(/(\d)к(?!\p{L})/giu, "$1K")
@@ -66,7 +80,12 @@ function facts(source: string): string[] {
       },
     )
     .replace(/&(?:nbsp|#160|#x0*a0);/gi, " ")
-    .replace(/ток(?:ен[а-я]*)?\/(?:с|сек)(?!\p{L})/giu, "токенов в секунду");
+    .replace(/(?<!\p{L})(?:ток|tok)(?=\s*\/)/giu, "tokens")
+    .replace(/(\d)[-‑](?=(?:минутн|секундн|часов[а-я]))/giu, "$1 ")
+    .replace(
+      /(^|(?<!\p{L})(?:на|за|через|спустя)\s+)([а-я]+)(?=\s+(?:секунд[ыу]?|минут[ыу]?|час(?:а|ов)?)(?!\p{L}))/giu,
+      (_, prefix: string, word: string) => prefix + (factors.get(word.toLowerCase()) ?? word),
+    );
   for (const match of text.matchAll(
     /\d{1,3}(?:[ ,\u00a0\u2009\u202f]\d{3})+(?!\d)(?:[.,]\d+)?|\d+(?:[.,]\d+)*/g,
   )) {
@@ -92,9 +111,10 @@ function facts(source: string): string[] {
     // In "GPT-6 с новым API" the standalone Cyrillic с is a preposition.
     if (
       suffix === "с" &&
-      /^с\s+\p{L}/iu.test(rest) &&
+      /^с\s+[\p{L}\d]/iu.test(rest) &&
       (scale ||
         /[a-zA-Z]-?$/u.test(left) ||
+        /(?:сходство|сходства|совпадение|корреляция|корреляции)$/iu.test(left) ||
         /^с\s+(интервал|нул[яе]|помощ|уч[её]том|поддержк)/iu.test(rest))
     )
       suffix = "";
@@ -102,11 +122,22 @@ function facts(source: string): string[] {
     const sign = /(?:^|[^\p{L}\d])([-+−])[$€£₽]?$/u.exec(left)?.[1]?.replace("−", "-") ?? "";
     // Preserve dotted versions (1.10 must not become 1.1).
     const value = raw.includes(".") && !/\s/.test(raw) ? raw : numbersOf(raw).join(".");
+    const tail = rest.slice(suffix.length).trimStart();
     const period =
-      currency || /^[€£₽$]$/u.test(unit)
-        ? billingPeriod(rest.slice(suffix.length).trimStart())
-        : "";
-    values.push(sign + value + magnitude + (currency ?? "") + unit + period);
+      unit === "tokens"
+        ? tokenPeriod(tail)
+        : currency || /^[€£₽$]$/u.test(unit)
+          ? billingPeriod(tail)
+          : "";
+    const fact = sign + value + magnitude + (currency ?? "") + unit + period;
+    values.push(fact);
+    // A bare "B" in a model size can be spelled out as billions of parameters.
+    if (
+      expandModelSizes &&
+      /^B(?=\s*(?:$|[(),;:.!?–—]))/u.test(right) &&
+      /(?<!\p{L})(?:модель|model)(?: генерации изображений)?(?: на)?$/iu.test(left)
+    )
+      values.push(`${fact}parameters`);
   }
   return values;
 }
@@ -118,7 +149,7 @@ export function sameDigestFacts(original: string, rewritten: string): boolean {
 export class DigestEvidenceError extends Error {}
 
 function verify(text: string, evidence: string[], label: string): void {
-  const supported = new Set(evidence.flatMap(facts));
+  const supported = new Set(evidence.flatMap((source) => facts(source, true)));
   const unknown = facts(text).find((fact) => !supported.has(fact));
   if (unknown || /\]\(|<[a-z/!]|https?:\/\/|[\r\n]/i.test(text)) {
     throw new DigestEvidenceError(

@@ -3,8 +3,10 @@ import { newsCount } from "./issueSlot.js";
 import { CandidateState } from "../enums.js";
 import { PublishError } from "../blog/index.js";
 import { deliverArticle } from "./sendArticle.js";
+import { withLaunchCheck } from "./launchCoverage.js";
 
 import type { CandidateStore } from "../store/index.js";
+import type { LaunchCoverage } from "./launchCoverage.js";
 import type { IssueOutcome, AssembledIssue } from "./types.js";
 
 /**
@@ -23,10 +25,27 @@ export async function publishIssue(
   issue: AssembledIssue,
   notify: (text: string) => Promise<void>,
 ): Promise<IssueOutcome> {
+  const keys = issue.article.items.flatMap((item) => item.linkKeys);
+  return withLaunchCheck(store, keys, (status) => sendIssue(store, issue, notify, status));
+}
+
+async function sendIssue(
+  store: CandidateStore,
+  issue: AssembledIssue,
+  notify: (text: string) => Promise<void>,
+  status: LaunchCoverage,
+): Promise<IssueOutcome> {
   const { slot, article } = issue;
   const tell = (text: string) =>
     notify(text).catch((err) => console.warn(`[digest-issue] owner note failed: ${String(err)}`));
   if (store.channelQueue.lastSlot() === slot.key) return { ok: true, outcome: "уже выходил" };
+  if (status !== "clear") {
+    const reason = status === "seen" ? "релиз уже в канале" : "доставка релиза ждёт сверки";
+    await tell(
+      `⚠️ Выпуск «${slot.title}» нужно собрать заново, ${reason}. Новости остались в очереди.`,
+    );
+    return { ok: false, outcome: reason };
+  }
   const chatId = CONFIG.TELEGRAM_CHANNEL_ID;
   if (!chatId) {
     await tell(`⚠️ Выпуск «${slot.title}» не отправлен: TELEGRAM_CHANNEL_ID не задан.`);

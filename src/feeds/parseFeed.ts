@@ -12,6 +12,7 @@ function makeParser(signal?: AbortSignal) {
   return new Parser<Record<string, unknown>, RssItem>({
     requestOptions: { signal },
     timeout: 10_000,
+    headers: { "Accept-Encoding": "identity" },
     customFields: {
       item: [
         ["content:encoded", "contentEncoded"],

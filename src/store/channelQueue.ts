@@ -1,10 +1,11 @@
 import type Database from "better-sqlite3";
 
 import { mapRow } from "./candidateSchema.js";
+import { isSeenSince } from "./candidateQueries.js";
 import { ChannelRecovery } from "./channelRecovery.js";
-import { insertCollected } from "./candidateMutations.js";
 import { CandidateKind, CandidateState } from "../enums.js";
 import { getRawSetting, setRawSetting } from "./storeSettings.js";
+import { markSeenKeys, insertCollected } from "./candidateMutations.js";
 
 import type { FeedItem } from "../types.js";
 import type { QueuedPost, CandidateRow } from "./types.js";
@@ -12,7 +13,7 @@ import type { QueuedPost, CandidateRow } from "./types.js";
 /** The settings row with the last issue slot that went out, e.g. "2026-10-01/morning". */
 const LAST_SLOT_KEY = "channel_digest_last_slot";
 
-const placeholders = (ids: number[]) => ids.map(() => "?").join(", ");
+const placeholders = (values: (string | number)[]) => values.map(() => "?").join(", ");
 
 /**
  * The channel digest queue: kind='channel' rows in 'digest_queued', filled by
@@ -122,6 +123,33 @@ export class ChannelQueue {
           WHERE kind = 'channel' AND state = ? AND id IN (${placeholders(ids)})`,
       )
       .run(CandidateState.DigestQueued, CandidateState.Publishing, ...ids);
+  }
+
+  /** A lost Telegram response must not reopen an announcement after a restart. */
+  beginAnnouncement(key: string): void {
+    markSeenKeys(this.db, [`sending:${key}`]);
+  }
+
+  settleAnnouncement(key: string, delivered: boolean): void {
+    this.db
+      .transaction(() => {
+        if (delivered) markSeenKeys(this.db, [key]);
+        this.db.prepare("DELETE FROM seen_keys WHERE dedup_key=?").run(`sending:${key}`);
+      })
+      .immediate();
+  }
+
+  /** An unresolved issue keeps its reservation. Cross-posts use the channel memory window. */
+  hasPendingKey(keys: string[], days: number): boolean {
+    if (keys.some((key) => isSeenSince(this.db, `sending:${key}`, days))) return true;
+    return (
+      this.db
+        .prepare(
+          `SELECT 1 FROM channel_pending p, json_each(p.link_keys) k
+       WHERE k.value IN (${placeholders(keys)}) LIMIT 1`,
+        )
+        .get(...keys) !== undefined
+    );
   }
 
   /** Reserve a slot before Telegram I/O. A crash must not free it for another batch. */

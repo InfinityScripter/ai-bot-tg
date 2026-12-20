@@ -1,5 +1,6 @@
 import { CONFIG } from "../config.js";
 import { humanizeText } from "./humanize.js";
+import { reviewDigest } from "./reviewDigest.js";
 import { completeChatJson } from "./chatCompletion.js";
 import { resolveActiveProvider } from "./providers.js";
 import { bindReferences } from "./editorialReferences.js";
@@ -165,14 +166,10 @@ export async function buildDigestPost(
   // Reserve 30 of the 120 seconds for the upstream finalist reader.
   const signal = experimental ? AbortSignal.timeout(90_000) : undefined;
   const started = Date.now();
-  const generate = (retry: boolean) =>
+  const generate = (instruction: string, requestText: string, temperature = 0) =>
     completeChatJson(provider, model, {
-      system: retry
-        ? `${
-            system
-          }\nRegenerate from the original sources. Use 3–7 distinct entries if supported, exact IDs, short claims, and avoid numbers unless quoted with the exact units. Check each attribution and all four arrays.`
-        : system,
-      user,
+      system: instruction,
+      user: requestText,
       ...(signal && {
         signal,
         onUsage: (input: number | undefined, output: number | undefined) => {
@@ -185,23 +182,14 @@ export async function buildDigestPost(
       maxTokens: experimental
         ? Math.min(4096, CONFIG.REWRITE_MAX_TOKENS)
         : CONFIG.REWRITE_MAX_TOKENS,
-      temperature: retry ? 0 : CONFIG.REWRITE_TEMPERATURE,
+      temperature,
       refusalLabel: "собирать дайджест-пост",
     });
   const urls = new Set(items.map((item) => item.url));
-  const verify = (raw: string | null) => {
-    const post = finalizeDigestPost(raw, urls, experimental ? items : undefined);
-    checkDigestEvidence(post, items, experimental);
-    return post;
-  };
-  const raw = await generate(false);
-  if (!experimental) return humanizeDigest(verify(raw));
-  // No second stylistic rewrite: it can turn someone else's test into a first-person claim.
-  try {
-    return verify(raw);
-  } catch (error) {
-    if (signal?.aborted || CONFIG.LLM_MAX_RETRIES === 0) throw error;
-    console.warn("[editorial] invalid draft, regenerating once from sources");
-    return verify(await generate(true));
-  }
+  const raw = await generate(system, user, CONFIG.REWRITE_TEMPERATURE);
+  const post = finalizeDigestPost(raw, urls, experimental ? items : undefined);
+  // A second pass checks attribution and conditions; never publish an unreviewed draft.
+  if (experimental) return reviewDigest(post, items, generate);
+  checkDigestEvidence(post, items);
+  return humanizeDigest(post);
 }

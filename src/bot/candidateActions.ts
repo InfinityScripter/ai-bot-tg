@@ -1,10 +1,10 @@
 import { CONFIG } from "../config.js";
 import { enrichItemBody } from "../feeds/index.js";
 import { renderRetellPreview } from "./renderRetell.js";
+import { assertNewRelease } from "./duplicateRelease.js";
 import { renderReleasePreview } from "./renderRelease.js";
 import { CandidateKind, CandidateState } from "../enums.js";
 import { renderPreview, isModelNotFound } from "./render.js";
-import { assertNewRelease } from "./duplicateRelease.js";
 import { PublishError, publishToBlog, publishRelease } from "../blog/index.js";
 import { isExternalSourceUrl, sourceLinksFromMarkdown } from "../sourceLinks.js";
 import { loadChannelExtraction, assertRetellPublishable } from "./channelExtraction.js";

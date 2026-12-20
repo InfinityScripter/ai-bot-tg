@@ -85,6 +85,74 @@ function stub(...replies: (Response | Error)[]) {
 const linkSeen = (id: number) => store.isSeenSince(`link:https://ex.com/${id}`, 3);
 
 describe("publishIssue", () => {
+  const modelKey = "tg-launch:google|gemini helium";
+  function withLaunch(n: number) {
+    const draft = issue([queued(n), queued(n + 1), queued(n + 2)]);
+    draft.slot = { ...SLOT, key: SLOT.key + n };
+    draft.article.items[0]!.linkKeys.push(modelKey);
+    return draft;
+  }
+
+  it("rejects a stale preview after the release announcement was delivered", async () => {
+    const draft = withLaunch(1);
+    const send = stub(ok(501));
+    store.markSeenKeys([modelKey]);
+    expect((await publishIssue(store, draft, notify)).ok).toBe(false);
+    expect(send).not.toHaveBeenCalled();
+    expect(store.channelQueue.list()).toHaveLength(3);
+    expect(notes.join(" ")).toContain("релиз");
+  });
+
+  it("blocks an unresolved delivery and only unlocks it after a confirmed rejection", async () => {
+    const previous = withLaunch(1);
+    const next = withLaunch(4);
+    const send = stub(ok(502));
+    expect(
+      store.channelQueue.reserve(
+        previous.slot.key,
+        previous.article.items.map((i) => i.candidateId),
+        [],
+        previous.article.items.map((i) => i.linkKeys),
+      ),
+    ).toBe(true);
+    expect((await publishIssue(store, next, notify)).ok).toBe(false);
+    expect(send).not.toHaveBeenCalled();
+    expect(store.isSeenSince(modelKey, 3)).toBe(false);
+    store.channelQueue.reject(
+      previous.slot.key,
+      previous.article.items.map((i) => i.candidateId),
+    );
+    expect((await publishIssue(store, next, notify)).ok).toBe(true);
+    expect(send).toHaveBeenCalledTimes(1);
+    expect(store.isSeenSince(modelKey, 3)).toBe(true);
+  });
+
+  it("serializes two overlapping sends with the same model", async () => {
+    const first = withLaunch(1);
+    const next = withLaunch(4);
+    const send = stub(ok(503), ok(504));
+    const results = await Promise.all([
+      publishIssue(store, first, notify),
+      publishIssue(store, next, notify),
+    ]);
+    expect(results.map((r) => r.ok)).toEqual([true, false]);
+    expect(send).toHaveBeenCalledTimes(1);
+  });
+
+  it("does not remember an announcement missing from the text fallback", async () => {
+    const draft = withLaunch(1);
+    draft.fallbackItems = draft.article.items.slice(1);
+    const send = stub(
+      tg(400, { ok: false, error_code: 400, description: "invalid rich message" }),
+      ok(505),
+      ok(506),
+    );
+    expect((await publishIssue(store, draft, notify)).ok).toBe(true);
+    expect(store.isSeenSince(modelKey, 3)).toBe(false);
+    expect((await publishIssue(store, withLaunch(4), notify)).ok).toBe(true);
+    expect(send).toHaveBeenCalledTimes(3);
+  });
+
   it("sends the article to the channel, marks the posts published and records the slot", async () => {
     const ids = [queued(1), queued(2), queued(3)];
     const fetchMock = stub(ok(700));

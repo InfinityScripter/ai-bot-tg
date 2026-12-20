@@ -136,6 +136,30 @@ describe("ChannelQueue", () => {
   });
 });
 
+it("keeps a pending standalone announcement across restart without confirming delivery", () => {
+  const dir = mkdtempSync(join(tmpdir(), "channel-launch-"));
+  const path = join(dir, "test.db");
+  const key = "tg-launch:google|gemini 4 neon";
+  const first = new CandidateStore(path);
+  try {
+    first.channelQueue.beginAnnouncement(key);
+    first.close();
+    const restarted = new CandidateStore(path);
+    try {
+      expect(restarted.channelQueue.hasPendingKey([key], 3)).toBe(true);
+      expect(restarted.isSeenSince(key, 3)).toBe(false);
+      expect(restarted.channelQueue.hasPendingKey([`${key} pro`], 3)).toBe(false);
+      restarted.channelQueue.settleAnnouncement(key, true);
+      expect(restarted.channelQueue.hasPendingKey([key], 3)).toBe(false);
+      expect(restarted.isSeenSince(key, 3)).toBe(true);
+    } finally {
+      restarted.close();
+    }
+  } finally {
+    rmSync(dir, { recursive: true, force: true });
+  }
+});
+
 it("keeps an interrupted channel slot blocked on restart without claiming another batch", () => {
   const dir = mkdtempSync(join(tmpdir(), "channel-slot-"));
   const path = join(dir, "test.db");
