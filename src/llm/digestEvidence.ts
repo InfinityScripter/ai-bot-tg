@@ -53,7 +53,7 @@ const factors = new Map([
   ["десять", "10"],
 ]);
 
-function facts(source: string): string[] {
+function facts(source: string, expandModelSizes = false): string[] {
   const values: string[] = [];
   const text = source
     .replace(/(\d)к(?!\p{L})/giu, "$1K")
@@ -108,7 +108,15 @@ function facts(source: string): string[] {
       currency || /^[€£₽$]$/u.test(unit)
         ? billingPeriod(rest.slice(suffix.length).trimStart())
         : "";
-    values.push(sign + value + magnitude + (currency ?? "") + unit + period);
+    const fact = sign + value + magnitude + (currency ?? "") + unit + period;
+    values.push(fact);
+    // A bare "B" in a model size can be spelled out as billions of parameters.
+    if (
+      expandModelSizes &&
+      /^B(?=\s*(?:$|[(),;:.!?–—]))/u.test(right) &&
+      /(?<!\p{L})(?:модель|model)(?: генерации изображений)?(?: на)?$/iu.test(left)
+    )
+      values.push(`${fact}parameters`);
   }
   return values;
 }
@@ -120,7 +128,7 @@ export function sameDigestFacts(original: string, rewritten: string): boolean {
 export class DigestEvidenceError extends Error {}
 
 function verify(text: string, evidence: string[], label: string): void {
-  const supported = new Set(evidence.flatMap(facts));
+  const supported = new Set(evidence.flatMap((source) => facts(source, true)));
   const unknown = facts(text).find((fact) => !supported.has(fact));
   if (unknown || /\]\(|<[a-z/!]|https?:\/\/|[\r\n]/i.test(text)) {
     throw new DigestEvidenceError(

@@ -93,6 +93,24 @@ describe("evidence for the daily post", () => {
     expect(sameDigestFacts(source, translated)).toBe(true);
   });
 
+  it("only expands a bare B attached to a model size as a parameter count", () => {
+    const source = structuredClone(items);
+    const first = source[0]!;
+    const size = "Русскоязычная модель генерации изображений 0.4B (Sana-DiT)";
+    const summary = { ...post, title: "Модель на 0.4B параметров" };
+    first.title = size;
+    expect(() => checkDigestEvidence(summary, source)).not.toThrow();
+    for (const title of [
+      "Бюджет модели $0.4B",
+      "Модель 0.4B токенов",
+      "Трафик 0.4B",
+      "Модель 4B",
+    ]) {
+      first.title = title;
+      expect(() => checkDigestEvidence(summary, source)).toThrow(/0.4billionparameters/);
+    }
+  });
+
   it("uses only the linked article and checks both summary fields against included sources", () => {
     checkDigestEvidence(post, items);
     const wrong = structuredClone(post);
