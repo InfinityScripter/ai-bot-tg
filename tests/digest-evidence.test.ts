@@ -35,7 +35,11 @@ function approval(length: number) {
   return JSON.stringify({
     title: post.title,
     intro: post.intro,
-    checks: Array.from({ length }, (_, i) => ({ id: i + 1, action: "keep" })),
+    checks: Array.from({ length }, (_, i) => ({
+      id: i + 1,
+      action: "keep",
+      support: candidates[i]!.snippet,
+    })),
   });
 }
 const { items } = digestContext(candidates, [], [], false);
@@ -55,6 +59,11 @@ describe("evidence for the daily post", () => {
     ["20 миллионов рублей", "20 миллионов долларов"],
     ["v1.10", "v1.1"],
     ["500 мс", "500 с"],
+    ["54.6 tok/s", "54.6 токена"],
+    ["45 токенов в минуту", "45 токенов в секунду"],
+    ["на двенадцать минут", "12-секундный"],
+    ["на сто двенадцать минут", "12-минутный"],
+    ["на 12 часов", "12-минутный"],
     ["60 tokens", "60 запросов"],
     ["20%", "20 процентных пунктов"],
     ["$20 per month", "20 долларов в день"],
@@ -88,6 +97,10 @@ describe("evidence for the daily post", () => {
     ["+0.08 с интервалом", "+0,08"],
     ["0.4B с нуля", "0.4B"],
     ["45 ток/сек", "45 токенов в секунду"],
+    ["54.6 tok/s", "54.6 токена/с"],
+    ["54.6 tokens per second", "54.6 токена в секунду"],
+    ["на двенадцать минут", "12-минутный стресс-тест"],
+    ["за пять секунд", "5-секундная задержка"],
     ["за 30 с до конца", "за 30 секунд до конца"],
   ])("recognises equivalent facts in %s and %s", (source, translated) => {
     expect(sameDigestFacts(source, translated)).toBe(true);
@@ -291,12 +304,13 @@ it("requires a verdict for every story, pins links and validates the corrected c
     const fixed = {
       id: 1,
       action: "edit",
+      support: "64 теста",
       headline: "Сбой пропустили 64 теста",
       url: "https://bad.example",
     };
     const other = [
-      { id: 2, action: "keep" },
-      { id: 3, action: "keep" },
+      { id: 2, action: "keep", support: "за 500 мс" },
+      { id: 3, action: "keep", support: "за 500 мс" },
       { id: 4, action: "drop" },
     ];
     const verified = await check([fixed, ...other]);
@@ -305,6 +319,9 @@ it("requires a verdict for every story, pins links and validates the corrected c
       url: candidates[0]!.sourceUrl,
       headline: fixed.headline,
     });
+    expect(verified.sections.news[0]!.evidence?.quote).toBe(candidates[0]!.snippet);
+    await expect(check([{ ...fixed, support: " " }, ...other])).rejects.toThrow();
+    await expect(check([{ id: 1, action: "keep" }, ...other])).rejects.toThrow();
     await expect(check(other)).rejects.toThrow();
     await expect(check([fixed, ...other, fixed])).rejects.toThrow();
     await expect(check([{ ...fixed, headline: "65 тестов" }, ...other])).rejects.toThrow(/65/);
