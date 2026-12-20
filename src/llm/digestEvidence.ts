@@ -28,9 +28,10 @@ const ALIASES: [RegExp, string][] = [
 ];
 
 function billingPeriod(tail: string): string {
-  const match = /^(?:\/|per\s+|в\s+|за\s+)(day|день|month|месяц|year|год|hour|час)(?!\p{L})/iu.exec(
-    tail,
-  );
+  const match =
+    /^(?:\/|per\s+|an?\s+|в\s+|за\s+)(day|день|month|месяц|year|год|hour|час)(?!\p{L})/iu.exec(
+      tail,
+    );
   if (!match) return "";
   const period = match[1]!.toLowerCase();
   if (period === "день") return "/day";
@@ -92,7 +93,7 @@ function facts(source: string): string[] {
     // In "GPT-6 с новым API" the standalone Cyrillic с is a preposition.
     if (
       suffix === "с" &&
-      /^с\s+\p{L}/iu.test(rest) &&
+      /^с\s+[\p{L}\d]/iu.test(rest) &&
       (scale ||
         /[a-zA-Z]-?$/u.test(left) ||
         /(?:сходство|сходства|совпадение|корреляция|корреляции)$/iu.test(left) ||

@@ -31,6 +31,13 @@ const post = {
     cases: [],
   },
 };
+function approval(length: number) {
+  return JSON.stringify({
+    title: post.title,
+    intro: post.intro,
+    checks: Array.from({ length }, (_, i) => ({ id: i + 1, action: "keep" })),
+  });
+}
 const { items } = digestContext(candidates, [], [], false);
 
 afterEach(() => {
@@ -68,6 +75,8 @@ describe("evidence for the daily post", () => {
     ["5B parameters", "5 млрд параметров"],
     ["60 tokens", "60 токенов"],
     ["$20 per month", "20 долларов в месяц"],
+    ["$3 billion a year", "$3 billion в год"],
+    ["GTX 1070 на 8 ГБ", "GTX 1070 с 8 ГБ"],
     ["20 percentage points", "20 процентных пунктов"],
     ["500 с", "500 секунд"],
     ["Сходство 0,9999996 с оригиналом", "Сходство 0.9999996"],
@@ -167,7 +176,9 @@ describe("evidence for the daily post", () => {
         evidence: { kind: "test", quoteId: 2 },
       }));
       const output = { ...post, sections: { hot: [], news: entries, materials: [], cases: [] } };
-      vi.mocked(completeChatJson).mockResolvedValue(JSON.stringify(output));
+      vi.mocked(completeChatJson)
+        .mockResolvedValueOnce(JSON.stringify(output))
+        .mockResolvedValueOnce(approval(3));
       const result = await buildDigestPost(candidates, store);
       expect(result.sections.news[0]).toMatchObject({
         url: candidates[0]!.sourceUrl,
@@ -184,7 +195,7 @@ describe("evidence for the daily post", () => {
     }
   });
 
-  it("keeps the verified voice in a single experimental generation", async () => {
+  it("fact-checks the draft without an extra stylistic rewrite", async () => {
     const store = new CandidateStore(":memory:");
     const old = CONFIG.DIGEST_EDITORIAL;
     try {
@@ -206,21 +217,82 @@ describe("evidence for the daily post", () => {
         const sourceId = items.findIndex((i) => i.url === value.url) + 1;
         return { ...value, sourceId, evidence: { kind: "test", quoteId: 2 } };
       });
-      vi.mocked(completeChatJson).mockResolvedValue(indexed);
+      vi.mocked(completeChatJson)
+        .mockResolvedValueOnce(indexed)
+        .mockResolvedValueOnce(approval(candidates.length));
       vi.mocked(humanizeText).mockImplementation(async (line) =>
         line.replace("64", "65").replace("$20", "€20").replace("мс", "секунд"),
       );
       expect(await buildDigestPost(candidates, store)).toEqual(full);
       expect(humanizeText).not.toHaveBeenCalled();
-      expect(completeChatJson).toHaveBeenCalledTimes(1);
+      expect(completeChatJson).toHaveBeenCalledTimes(2);
+      const review = vi.mocked(completeChatJson).mock.calls[1]![2];
+      expect(review.user).toContain(candidates[0]!.snippet);
+      expect(review.user).not.toContain(candidates[0]!.sourceUrl);
+      expect(review.temperature).toBe(0);
+      expect(review.maxRetries).toBe(0);
       const req = vi.mocked(completeChatJson).mock.calls[0]![2];
       expect(req.maxRetries).toBeLessThanOrEqual(1);
       expect(req.maxTokens).toBeLessThanOrEqual(4096);
       expect(req.user.length + req.system.length).toBeLessThanOrEqual(32000);
       expect(req.signal).toBeInstanceOf(AbortSignal);
+      expect(review.signal).toBe(req.signal);
     } finally {
       CONFIG.DIGEST_EDITORIAL = old;
       store.close();
     }
   });
+});
+
+it("requires a verdict for every story, pins links and validates the corrected claim", async () => {
+  const store = new CandidateStore(":memory:");
+  const old = CONFIG.DIGEST_EDITORIAL;
+  try {
+    CONFIG.DIGEST_EDITORIAL = "on";
+    const draft = {
+      ...post,
+      sections: {
+        hot: [],
+        news: [1, 2, 3, 4].map((sourceId) => ({
+          sourceId,
+          headline: "Исходная формулировка",
+          evidence: { kind: "test", quoteId: 2 },
+        })),
+        materials: [],
+        cases: [],
+      },
+    };
+    const check = (checks: unknown[]) => {
+      vi.mocked(completeChatJson)
+        .mockResolvedValueOnce(JSON.stringify(draft))
+        .mockResolvedValueOnce(
+          JSON.stringify({ title: post.title, intro: "В примере 64 теста.", checks }),
+        );
+      return buildDigestPost(candidates, store);
+    };
+    const fixed = {
+      id: 1,
+      action: "edit",
+      headline: "Сбой пропустили 64 теста",
+      url: "https://bad.example",
+    };
+    const other = [
+      { id: 2, action: "keep" },
+      { id: 3, action: "keep" },
+      { id: 4, action: "drop" },
+    ];
+    const verified = await check([fixed, ...other]);
+    expect(verified.sections.news).toHaveLength(3);
+    expect(verified.sections.news[0]).toMatchObject({
+      url: candidates[0]!.sourceUrl,
+      headline: fixed.headline,
+    });
+    await expect(check(other)).rejects.toThrow();
+    await expect(check([fixed, ...other, fixed])).rejects.toThrow();
+    await expect(check([{ ...fixed, headline: "65 тестов" }, ...other])).rejects.toThrow(/65/);
+    await expect(check([{ id: 1, action: "drop" }, ...other])).rejects.toThrow();
+  } finally {
+    CONFIG.DIGEST_EDITORIAL = old;
+    store.close();
+  }
 });

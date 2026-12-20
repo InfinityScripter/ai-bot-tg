@@ -5,6 +5,12 @@ import { getRawSetting, setRawSetting } from "./storeSettings.js";
 import { isEditorialVeto, type EditorialStore } from "./editorialStore.js";
 import { ACTIVE_ISSUE_MEMBER, DIGEST_LAST_DATE_KEY } from "./candidateSchema.js";
 import { setState, setPublished, claimDigestBatch } from "./candidateMutations.js";
+import {
+  announcementKey,
+  listRecentReleases,
+  candidateReleaseKey,
+  RELEASE_LOOKBACK_DAYS,
+} from "./candidateQueries.js";
 
 import type { DigestPost, DigestEntry } from "../schemas/digestPostSchema.js";
 
@@ -67,17 +73,24 @@ export class DigestIssues {
         const urls = entries(post).map((e) => e.url);
         const positions = new Map(urls.map((url, i) => [url, i]));
         if (!urls.length || positions.size !== urls.length) return null;
-        const read = this.db.prepare(`SELECT id,source_url,dedup_key FROM candidates
+        // A release may have been published while the owner was reviewing the draft.
+        const known = new Set(
+          listRecentReleases(this.db, RELEASE_LOOKBACK_DAYS).map(candidateReleaseKey),
+        );
+        const read = this.db.prepare(`SELECT id,source_url,dedup_key,source_title FROM candidates
         WHERE id=? AND state=? AND kind!='channel'`);
         const members = [];
         for (const id of ids) {
           const c = read.get(id, CandidateState.DigestQueued) as
-            | { id: number; source_url: string; dedup_key: string }
+            | { id: number; source_url: string; dedup_key: string; source_title: string | null }
             | undefined;
           if (!c) return null;
           const position = positions.get(c.source_url) ?? null;
           // Votes may change while the model runs or a preview waits for approval.
           if (position !== null && isEditorialVeto(editorial?.feedback(id)?.vote)) return null;
+          const key = position === null ? null : announcementKey(c.source_title ?? "");
+          if (key && known.has(key)) return null;
+          if (key) known.add(key);
           members.push({ ...c, position });
           positions.delete(c.source_url);
         }
