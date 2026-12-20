@@ -74,8 +74,18 @@ export function headlineReleaseKey(title: string, announcementOnly = false): str
   return matches.sort((a, b) => a.index - b.index)[0]?.key ?? null;
 }
 
+/** A body can repeat vendor benchmark claims without being an independent comparison. */
+export function isIndependentUpdate(text: string): boolean {
+  return /(?:как (?:я|мы) |проверил[аи]? |в моём тесте|свой тест|на сво[её]м|независим[а-я]+ тест|снизил[аи]? цен|исправил[аи]? ошибк|отозвал[аи]? |запустил[аи]? на |we tested|hands[- ]on|my test|price cut|bug fix|withdrawn|rollback|reproducing|проверяем|мой опыт|сравнили |сравниваем )/iu.test(
+    text,
+  );
+}
+
 export function isFollowUp(title: string): boolean {
-  return /(?:как (?:я|мы) |проверил[аи]? |в моём тесте|свой тест|на сво[её]м|независим[а-я]+ тест|снизил[аи]? цен|исправил[аи]? ошибк|отозвал[аи]? |запустил[аи]? на |we tested|hands[- ]on|my test|price cut|bug fix|withdrawn|rollback|reproducing|проверяем|мой опыт|обошл[аи] |обош[её]л |догнал[аи]? |обогнал[аи]? |\bvs\.?\s|\b(?:beats|outperforms)\s|сравнили |сравниваем )/iu.test(
-    title,
+  return (
+    isIndependentUpdate(title) ||
+    /(?:обошл[аи] |обош[её]л |догнал[аи]? |обогнал[аи]? |\bvs\.?\s|\b(?:beats|outperforms)\s)/iu.test(
+      title,
+    )
   );
 }

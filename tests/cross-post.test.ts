@@ -211,6 +211,23 @@ describe("crossPostToChannel", () => {
     expect(passedSignal).toBeInstanceOf(AbortSignal);
   });
 
+  it.each([400, 503, null])(
+    "guards a model photo against an ambiguous failure (%s)",
+    async (code) => {
+      vi.stubEnv("TELEGRAM_CHANNEL_ID", "@materials");
+      const { crossPostToChannel } = await import("../src/blog/crossPost.js");
+      const reserve = vi.fn();
+      const failure = Object.assign(new Error("delivery"), { error_code: code });
+      sendPhoto.mockRejectedValueOnce(failure);
+      const sent = crossPostToChannel(api, NEWS, "42", undefined, reserve);
+      if (code === 400) await expect(sent).resolves.toBe(true);
+      else await expect(sent).rejects.toBe(failure);
+      expect(reserve).toHaveBeenCalledTimes(1);
+      expect(sendPhoto).toHaveBeenCalledTimes(1);
+      expect(sendMessage).toHaveBeenCalledTimes(code === 400 ? 1 : 0);
+    },
+  );
+
   it("falls back to text when Telegram rejects the cover — never drops the post", async () => {
     vi.stubEnv("TELEGRAM_CHANNEL_ID", "@sh0ny");
     const warn = vi.spyOn(console, "warn").mockImplementation(() => {});

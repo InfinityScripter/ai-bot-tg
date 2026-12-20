@@ -28,7 +28,7 @@ export interface IssueItem {
   sourceLinks?: SourceLink[];
   /** The post's downloaded photos, at most 4. */
   photos: Blob[];
-  /** `link:` seen-keys of the post's outbound links, remembered once it is published. */
+  /** Outbound links and explicit launches, remembered only for delivered cards. */
   linkKeys: string[];
 }
 

@@ -223,6 +223,65 @@ describe("automatic release publish — duplicates", () => {
     }
   });
 
+  it.each(["sent", "seen", "disabled", "failed", "lost", "record-error"])(
+    "keeps blog publication independent of Telegram coverage (%s)",
+    async (mode) => {
+      const blog = await import("../src/blog/index.js");
+      const store = new CandidateStore(":memory:");
+      const key = "tg-launch:openai|gpt 6.2 terra";
+      const id = store.insertCollected(item("announce"), true)!;
+      rewriteToPost.mockResolvedValue(POST);
+      extractRelease.mockResolvedValue(card("GPT", "6.2 Terra"));
+      vi.stubGlobal(
+        "fetch",
+        vi.fn(async (url: string) =>
+          String(url).includes("/api/post/new")
+            ? new Response(JSON.stringify({ post: { id: "live" } }), { status: 201 })
+            : new Response(JSON.stringify({ data: { release: { id: "rel" } } }), { status: 201 }),
+        ),
+      );
+      if (mode === "seen") store.markSeenKeys([key]);
+      const send = vi
+        .spyOn(blog, "crossPostToChannel")
+        .mockImplementation(async (_api, _content, _id, _signal, beforeSend) => {
+          if (mode === "disabled") return false;
+          beforeSend?.();
+          if (mode === "failed")
+            throw Object.assign(new Error("delivery rejected"), { error_code: 403 });
+          if (mode === "lost") throw new Error("response lost");
+          return true;
+        });
+      if (mode === "record-error")
+        vi.spyOn(store.channelQueue, "settleAnnouncement").mockImplementation(() => {
+          throw new Error("storage");
+        });
+      const { autoPublishCandidate, texts } = makeBot(store);
+      try {
+        await autoPublishCandidate(store.get(id)!);
+        expect(store.get(id)?.state).toBe(CandidateState.Published);
+        expect(send).toHaveBeenCalledTimes(mode === "seen" ? 0 : 1);
+        expect(store.isSeenSince(key, 3)).toBe(mode === "sent" || mode === "seen");
+        const { coverageOf } = await import("../src/channelDigest/launchCoverage.js");
+        const state = coverageOf(store, [key]);
+        expect(state).toBe(
+          ["lost", "record-error"].includes(mode)
+            ? "pending"
+            : ["seen", "sent"].includes(mode)
+              ? "seen"
+              : "clear",
+        );
+        if (mode === "lost") expect(texts.join(" ")).toContain("Проверьте канал");
+        if (mode === "record-error") {
+          expect(texts.join(" ")).toContain("уже в канале");
+          expect(texts.join(" ")).not.toContain("не запостился");
+        }
+      } finally {
+        vi.restoreAllMocks();
+        store.close();
+      }
+    },
+  );
+
   it("publishes a release of another model", async () => {
     const store = storeWithPublishedSol();
     const id = store.insertCollected(item("verge"), true)!;

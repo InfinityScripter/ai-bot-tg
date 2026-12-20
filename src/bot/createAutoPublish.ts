@@ -3,10 +3,12 @@ import type { Bot, InlineKeyboard } from "grammy";
 import { CONFIG } from "../config.js";
 import { logEditError } from "./edit.js";
 import { crossPostToChannel } from "../blog/index.js";
+import { telegramRejected } from "../blog/crossPost.js";
 import { ReleaseToNewsError } from "./duplicateRelease.js";
 import { CandidateKind, CandidateState } from "../enums.js";
 import { rawKeyboard, previewKeyboard } from "./keyboards.js";
 import { processClaimedCandidateAutomatically } from "./candidateActions.js";
+import { withLaunchCheck, channelLaunchKey } from "../channelDigest/launchCoverage.js";
 
 import type { Candidate } from "../types.js";
 import type { CandidateStore } from "../store/index.js";
@@ -114,18 +116,51 @@ export function createAutoPublish(store: CandidateStore, bot: Bot) {
       await progress;
       const note = warning ? `\n⚠️ ${warning}` : "";
       await editCard(candidate, `✅ Автоопубликовано: ${extracted.title}${note}`);
-      if (extracted.crossPost) {
+      const content = extracted.crossPost;
+      if (content) {
+        let delivered = false;
+        let attempted = false;
         try {
-          await crossPostToChannel(bot.api, extracted.crossPost, postId, notificationSignal);
+          const key =
+            candidate.kind === CandidateKind.Release
+              ? channelLaunchKey(store.get(candidate.id) ?? candidate)
+              : null;
+          await withLaunchCheck(store, key ? [key] : [], async (status) => {
+            if (status === "seen") return;
+            if (status === "pending") throw new Error("Выпуск с этим релизом ждёт сверки.");
+            const reserve = key
+              ? () => {
+                  store.channelQueue.beginAnnouncement(key);
+                  attempted = true;
+                }
+              : undefined;
+            try {
+              delivered = await crossPostToChannel(
+                bot.api,
+                content,
+                postId,
+                notificationSignal,
+                reserve,
+              );
+            } catch (error) {
+              if (attempted && key && telegramRejected(error)) {
+                store.channelQueue.settleAnnouncement(key, false);
+                attempted = false;
+              }
+              throw error;
+            }
+            if (delivered && key) store.channelQueue.settleAnnouncement(key, true);
+          });
         } catch (err) {
           const message = err instanceof Error ? err.message : String(err);
+          let channelWarning = `Пост опубликован, но не запостился в канал: ${message}`;
+          if (delivered)
+            channelWarning = "Анонс уже в канале. Не удалось сохранить отметку о релизе.";
+          else if (attempted)
+            channelWarning =
+              "Доставка анонса не подтверждена. Проверьте канал. Повтор заблокирован на три дня.";
           await bot.api
-            .sendMessage(
-              CONFIG.OWNER_TELEGRAM_ID,
-              `⚠️ Пост опубликован, но не запостился в канал: ${message}`,
-              {},
-              notificationSignal(),
-            )
+            .sendMessage(CONFIG.OWNER_TELEGRAM_ID, `⚠️ ${channelWarning}`, {}, notificationSignal())
             .catch(logEditError("auto-publish cross-post warning"));
         }
       }

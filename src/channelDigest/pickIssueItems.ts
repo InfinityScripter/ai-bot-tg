@@ -1,4 +1,5 @@
 import { hrefsOf } from "../feeds/index.js";
+import { channelLaunchKey } from "./launchCoverage.js";
 import { linkKeysOf } from "../server/selectChannelPost.js";
 
 import type { Candidate } from "../types.js";
@@ -11,9 +12,12 @@ const PER_CHANNEL = 2;
 const channelOf = (candidate: Candidate) =>
   (candidate.feedTitle ?? "").replace(/^@/, "").toLowerCase();
 
-/** `link:` keys of a queued post's outbound links, read from its stored HTML. */
+/** Existing link memory also covers explicit launch announcements across different URLs. */
 export function linkKeysOfCandidate(candidate: Candidate): string[] {
-  return linkKeysOf(hrefsOf(candidate.sourceHtml ?? ""));
+  const keys = linkKeysOf(hrefsOf(candidate.sourceHtml ?? ""));
+  const launch = channelLaunchKey(candidate);
+  if (launch) keys.push(launch);
+  return keys;
 }
 
 /**

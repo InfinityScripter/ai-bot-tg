@@ -113,11 +113,17 @@ function isUsableImageUrl(value: string | null | undefined): value is string {
   }
 }
 
+/** Only an explicit Bot API rejection rules out delivery after a send attempt. */
+export function telegramRejected(err: unknown): boolean {
+  const code = err && typeof err === "object" && "error_code" in err ? err.error_code : null;
+  return typeof code === "number" && code >= 400 && code < 500;
+}
+
 /**
  * Sends the channel announcement for a freshly-published item. Returns true when
  * a message was sent, false when cross-posting is disabled (no channel configured).
- * Throws only when BOTH the photo and the text fallback fail, so the caller can
- * surface it as a soft warning — it must NOT be called in a way that fails publish.
+ * A guarded announcement reserves its key immediately before the first send.
+ * On a lost response it must not fall through to a second, text-only copy.
  *
  * The photo is the branded cover rendered from the dress; only when rendering
  * fails does the blog's own cover stand in (when it is a URL Telegram can
@@ -131,6 +137,7 @@ export async function crossPostToChannel(
   content: CrossPostContent,
   publishedId: string,
   signal?: () => TelegramAbortSignal,
+  beforeSend?: () => void,
 ): Promise<boolean> {
   const channel = CONFIG.TELEGRAM_CHANNEL_ID;
   if (!channel) return false;
@@ -142,6 +149,7 @@ export async function crossPostToChannel(
   const photo = cover ? new InputFile(cover, "cover.png") : blogCover;
   const options = { parse_mode: "HTML" as const };
 
+  beforeSend?.();
   if (photo) {
     try {
       const photoOptions = { ...options, caption };
@@ -151,6 +159,7 @@ export async function crossPostToChannel(
         : api.sendPhoto(channel, photo, photoOptions));
       return true;
     } catch (err) {
+      if (beforeSend && !telegramRejected(err)) throw err;
       // Telegram couldn't use the photo (non-image page, 404, blocked host,
       // rejected upload) — degrade to text rather than drop the announcement.
       const reason = err instanceof Error ? err.message : String(err);

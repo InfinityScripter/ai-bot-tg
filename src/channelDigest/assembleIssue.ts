@@ -1,13 +1,13 @@
 import { newsCount } from "./issueSlot.js";
 import { ChannelRubric } from "../enums.js";
 import { buildArticle } from "./buildArticle.js";
+import { coverageOf } from "./launchCoverage.js";
 import { writeDigestItem } from "../llm/index.js";
 import { resolveChannels } from "../feeds/index.js";
 import { buildFallbackText } from "./fallbackText.js";
 import { sourceLinksFromHtml } from "../sourceLinks.js";
 import { downloadImage } from "../blog/downloadImage.js";
 import { coverSpecFor, tryRenderCover } from "../blog/index.js";
-import { LINK_MEMORY_DAYS } from "../server/selectChannelPost.js";
 import { pickIssueItems, linkKeysOfCandidate } from "./pickIssueItems.js";
 
 import type { QueuedPost, CandidateStore } from "../store/index.js";
@@ -68,8 +68,10 @@ export async function assembleIssue(
 ): Promise<{ assembled: AssembledIssue | null; picked: number; written: number }> {
   const expired = store.channelQueue.expire(now, QUEUE_MAX_AGE_MS);
   if (expired > 0) console.log(`[digest-issue] ${expired} queued posts older than 24 h skipped`);
-  const picked = pickIssueItems(store.channelQueue.list(), resolveChannels(), (key) =>
-    store.isSeenSince(key, LINK_MEMORY_DAYS),
+  const picked = pickIssueItems(
+    store.channelQueue.list(),
+    resolveChannels(),
+    (key) => coverageOf(store, [key]) !== "clear",
   );
   const items = await writeItems(store, picked);
   const counts = { picked: picked.length, written: items.length };
