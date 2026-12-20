@@ -17,6 +17,11 @@ vi.mock("rss-parser", () => ({
   },
 }));
 
+// No real network: fetchAllFeeds calls fetchOgImage for items without a cover.
+vi.mock("../src/feeds/scrapeOgImage.js", () => ({
+  fetchOgImage: vi.fn().mockResolvedValue(null),
+}));
+
 // Import AFTER the mock is registered.
 const { fetchAllFeeds } = await import("../src/feeds/index.js");
 
