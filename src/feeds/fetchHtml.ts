@@ -27,8 +27,9 @@ export async function readCapped(res: Response, maxBytes: number): Promise<strin
     for (;;) {
       const { done, value } = await reader.read();
       if (done) break;
-      read += value.byteLength;
-      out += decoder.decode(value, { stream: true });
+      const chunk = value.subarray(0, maxBytes - read);
+      read += chunk.byteLength;
+      out += decoder.decode(chunk, { stream: true });
       if (read >= maxBytes) break;
     }
   } finally {
@@ -51,18 +52,21 @@ export async function fetchHtml(
 ): Promise<string> {
   const controller = new AbortController();
   const timeout = setTimeout(() => controller.abort(), timeoutMs);
-  let res: Response;
   try {
-    res = await fetch(url, { signal: controller.signal, headers: REQUEST_HEADERS });
-  } catch (err) {
-    throw new Error(`Не удалось загрузить страницу: ${String(err)}`);
+    const res = await fetch(url, { signal: controller.signal, headers: REQUEST_HEADERS }).catch(
+      (err) => {
+        throw new Error(`Не удалось загрузить страницу: ${String(err)}`);
+      },
+    );
+    const type = res.headers.get("content-type") ?? "";
+    if (!res.ok || (type && !type.includes("html"))) {
+      await res.body?.cancel().catch(() => {});
+      throw new Error(
+        !res.ok ? `Страница ответила ${res.status}.` : "Ссылка ведёт не на HTML-страницу.",
+      );
+    }
+    return await readCapped(res, maxBytes);
   } finally {
     clearTimeout(timeout);
   }
-
-  if (!res.ok) throw new Error(`Страница ответила ${res.status}.`);
-  const type = res.headers.get("content-type") ?? "";
-  if (type && !type.includes("html")) throw new Error("Ссылка ведёт не на HTML-страницу.");
-
-  return readCapped(res, maxBytes);
 }

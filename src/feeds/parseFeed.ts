@@ -8,19 +8,33 @@ import { extractTrialLinks } from "../socialSources/extractTrialLinks.js";
 import type { RssItem } from "./types.js";
 import type { FeedItem } from "../types.js";
 
-// One parser instance, reused across feeds. 10s timeout so a slow feed doesn't
-// stall the whole daily run. Custom fields capture the common image carriers
-// (RSS enclosure, Media RSS content/thumbnail) so we can use a real cover.
-export const rssParser: Parser<Record<string, unknown>, RssItem> = new Parser({
-  timeout: 10_000,
-  customFields: {
-    item: [
-      ["content:encoded", "contentEncoded"],
-      ["media:content", "mediaContent", { keepArray: true }],
-      ["media:thumbnail", "mediaThumbnail", { keepArray: true }],
-    ],
-  },
-});
+function makeParser(signal?: AbortSignal) {
+  return new Parser<Record<string, unknown>, RssItem>({
+    requestOptions: { signal },
+    timeout: 10_000,
+    customFields: {
+      item: [
+        ["content:encoded", "contentEncoded"],
+        ["media:content", "mediaContent", { keepArray: true }],
+        ["media:thumbnail", "mediaThumbnail", { keepArray: true }],
+      ],
+    },
+  });
+}
+
+// Social sources supply their own XML without an HTTP request.
+export const rssParser = makeParser();
+
+// rss-parser rejects on timeout without closing the request. Abort its
+// transport too, including any redirects, before reusing this worker.
+export async function parseFeedUrl(url: string) {
+  const controller = new AbortController();
+  try {
+    return await makeParser(controller.signal).parseURL(url);
+  } finally {
+    controller.abort();
+  }
+}
 
 /** Picks the best available cover image URL from an item, or null. */
 function extractImageUrl(item: Parser.Item & RssItem): string | null {

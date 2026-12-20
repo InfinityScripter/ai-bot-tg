@@ -1,8 +1,10 @@
 import { CONFIG } from "../config.js";
+import { logMemory } from "../logMemory.js";
 import { RelevanceMode } from "../enums.js";
 import { isReleaseItem } from "../llm/detectRelease.js";
 import { assessStory } from "../bot/editorialRanking.js";
 import { emitRelevanceDecisions } from "../auditEmit.js";
+import { loadFeedImages } from "../feeds/fetchAllFeeds.js";
 import { detectKind, filterRelevant } from "../llm/index.js";
 import { mergeFeedStories } from "../feeds/mergeFeedStories.js";
 import { fetchAllFeeds, parseKeywords, curateForQueue } from "../feeds/index.js";
@@ -55,7 +57,8 @@ export async function runCollection(
     }
   }
 
-  const items = await fetchAllFeeds();
+  const pendingImages = new Set<string>();
+  const items = await fetchAllFeeds(undefined, pendingImages);
   const include = parseKeywords(CONFIG.FILTER_INCLUDE);
   const exclude = parseKeywords(CONFIG.FILTER_EXCLUDE);
   summary.fetched = items.length;
@@ -85,6 +88,7 @@ export async function runCollection(
   // RELEVANCE_MODE=on. Older unseen items beyond the budget are reconsidered on
   // a later run (newest-first means fresh items always get priority).
   const { kept, decisions } = await filterRelevant(toClassify, store);
+  await loadFeedImages(kept, pendingImages);
   summary.afterRelevance = kept.length;
   summary.droppedRelevance = toClassify.length - kept.length;
 
@@ -148,5 +152,6 @@ export async function runCollection(
     await emitRelevanceDecisions(decisions, mode);
   }
 
+  logMemory("runCollection-done", { fetched: items.length });
   return summary;
 }

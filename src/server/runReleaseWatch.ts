@@ -1,5 +1,7 @@
 import { CONFIG } from "../config.js";
+import { logMemory } from "../logMemory.js";
 import { CandidateKind } from "../enums.js";
+import { loadFeedImages } from "../feeds/fetchAllFeeds.js";
 import { isReleaseItem, confirmRelease } from "../llm/index.js";
 import { mergeFeedStories } from "../feeds/mergeFeedStories.js";
 import { fetchAllFeeds, parseKeywords, curateForQueue } from "../feeds/index.js";
@@ -54,7 +56,8 @@ export async function runReleaseWatch(
   now: number = Date.now(),
   stopping: () => boolean = () => false,
 ): Promise<ReleaseWatchSummary> {
-  const items = await fetchAllFeeds();
+  const pendingImages = new Set<string>();
+  const items = await fetchAllFeeds(undefined, pendingImages);
   const include = parseKeywords(CONFIG.FILTER_INCLUDE);
   const exclude = parseKeywords(CONFIG.FILTER_EXCLUDE);
   const suspects = curateForQueue(
@@ -72,6 +75,7 @@ export async function runReleaseWatch(
     )
     .slice(0, CONFIRM_BUDGET);
 
+  await loadFeedImages(suspects, pendingImages);
   const summary: ReleaseWatchSummary = {
     fetched: items.length,
     checked: 0,
@@ -118,5 +122,6 @@ export async function runReleaseWatch(
       `модель не ответила на ${summary.unknown} из ${summary.checked} проверок релиза`,
     );
   }
+  logMemory("runReleaseWatch-done", { fetched: items.length });
   return summary;
 }

@@ -1,37 +1,50 @@
+import { logMemory } from "../logMemory.js";
+import { mapLimited } from "../mapLimited.js";
 import { resolveFeeds } from "./defaultFeeds.js";
 import { fetchOgImage } from "./scrapeOgImage.js";
-import { mapFeed, rssParser } from "./parseFeed.js";
+import { mapFeed, parseFeedUrl } from "./parseFeed.js";
 import { fetchSocialSources } from "../socialSources/fetchSocialSources.js";
 
 import type { FeedItem } from "../types.js";
 
-/**
- * Fetches every configured feed and returns combined normalised items.
- * Each feed is isolated — a failing feed is logged and skipped.
- */
-export async function fetchAllFeeds(feeds?: string[]): Promise<FeedItem[]> {
-  // Explicit feed lists remain RSS-only (callers/tests asking for just those URLs).
+export async function fetchAllFeeds(
+  feeds?: string[],
+  deferredImages?: Set<string>,
+): Promise<FeedItem[]> {
   const social = feeds === undefined ? fetchSocialSources() : Promise.resolve([]);
   const urls = feeds ?? resolveFeeds();
-  const results = await Promise.allSettled(urls.map((url) => rssParser.parseURL(url)));
-
-  const items: FeedItem[] = [];
-  results.forEach((result, idx) => {
-    if (result.status === "fulfilled") {
-      items.push(...mapFeed(result.value));
-    } else {
-      // eslint-disable-next-line no-console
-      console.warn(`[feeds] failed to parse ${urls[idx]}: ${String(result.reason)}`);
+  const started = Date.now();
+  logMemory("rss-start", { feeds: urls.length });
+  const groups = await mapLimited(urls, 4, async (url) => {
+    try {
+      return mapFeed(await parseFeedUrl(url));
+    } catch (error) {
+      console.warn(`[feeds] failed to parse ${url}: ${String(error)}`);
+      return [];
     }
   });
-
-  // og:image fallback: scrape pages that had no feed image.
-  await Promise.all(
-    items.map(async (item) => {
-      if (item.imageUrl) return;
-      item.imageUrl = await fetchOgImage(item.url);
-    }),
-  );
-
+  const items = groups.flat();
+  logMemory("rss-parsed", { items: items.length, elapsedMs: Date.now() - started });
+  if (deferredImages) {
+    for (const item of items) if (!item.imageUrl) deferredImages.add(item.dedupKey);
+  } else {
+    await loadFeedImages(items);
+  }
   return [...items, ...(await social)];
+}
+
+/** Keys survive story merging, which copies the original RSS item. */
+export async function loadFeedImages(items: FeedItem[], pending?: Set<string>) {
+  const started = Date.now();
+  const missing = items.filter(
+    (item) => !item.imageUrl && (!pending || pending.has(item.dedupKey)),
+  );
+  await mapLimited(missing, 4, async (item) => {
+    item.imageUrl = await fetchOgImage(item.url);
+  });
+  logMemory("rss-images", {
+    selected: items.length,
+    lookups: missing.length,
+    elapsedMs: Date.now() - started,
+  });
 }

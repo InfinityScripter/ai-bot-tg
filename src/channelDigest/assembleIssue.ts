@@ -1,5 +1,7 @@
 import { newsCount } from "./issueSlot.js";
+import { logMemory } from "../logMemory.js";
 import { ChannelRubric } from "../enums.js";
+import { mapLimited } from "../mapLimited.js";
 import { buildArticle } from "./buildArticle.js";
 import { writeDigestItem } from "../llm/index.js";
 import { resolveChannels } from "../feeds/index.js";
@@ -18,7 +20,7 @@ const QUEUE_MAX_AGE_MS = 24 * 3_600_000;
 const PHOTOS_PER_ITEM = 4;
 
 async function photosOf(urls: string[]): Promise<Blob[]> {
-  const blobs = await Promise.all(urls.slice(0, PHOTOS_PER_ITEM).map(downloadImage));
+  const blobs = await mapLimited(urls.slice(0, PHOTOS_PER_ITEM), 2, downloadImage);
   return blobs.filter((blob): blob is Blob => blob !== null);
 }
 
@@ -72,6 +74,11 @@ export async function assembleIssue(
     store.isSeenSince(key, LINK_MEMORY_DAYS),
   );
   const items = await writeItems(store, picked);
+  const photos = items.flatMap((item) => item.photos);
+  logMemory("digest-photos", {
+    photos: photos.length,
+    photoBytes: photos.reduce((sum, photo) => sum + photo.size, 0),
+  });
   const counts = { picked: picked.length, written: items.length };
   const article =
     items.length < ISSUE_MIN_ITEMS

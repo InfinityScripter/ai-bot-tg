@@ -1,4 +1,4 @@
-import { it, vi, expect, describe, afterEach } from "vitest";
+import { it, vi, expect, describe, afterEach, beforeEach } from "vitest";
 
 // Mock rss-parser: the default export is a Parser class whose instances expose
 // parseURL. We control parseURL per-test via the shared mock below.
@@ -16,7 +16,16 @@ vi.mock("rss-parser", () => ({
 // Import AFTER the mock is registered.
 const { fetchAllFeeds } = await import("../src/feeds/index.js");
 
+beforeEach(() => {
+  // Feed fixtures must not depend on external article servers.
+  vi.stubGlobal(
+    "fetch",
+    async () => new Response("", { headers: { "content-type": "text/html" } }),
+  );
+});
+
 afterEach(() => {
+  vi.unstubAllGlobals();
   parseURL.mockReset();
   fetchSocialSources.mockReset();
   fetchSocialSources.mockResolvedValue([]);
