@@ -40,7 +40,14 @@ async function main(): Promise<void> {
   const startedAt = new Date().toISOString();
   const now = Date.now();
   const { readMentions } = createRedditReader(timeoutMs);
-  const options = { now, readMentions, since: now - days * 86400_000, limit, timeoutMs };
+  const options = {
+    now,
+    readMentions,
+    since: now - days * 86400_000,
+    limit,
+    timeoutMs,
+    xThreads: true,
+  };
   const out = resolve(values.out ?? `outputs/source-trial/${startedAt.replace(/[:.]/g, "-")}`);
   await mkdir(out, { recursive: true });
   async function collect(sources: TrialSource[]): Promise<TrialResult[]> {

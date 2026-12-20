@@ -25,12 +25,18 @@ export async function fetchXTimeline(
   // upstreams. Ask for the default size and keep both reads within one deadline.
   const wantThreads = options.xThreads === true;
   const deadline = Date.now() + options.timeoutMs;
-  async function page(replies: boolean) {
-    const suffix = replies ? "?with_replies=1" : "";
+  async function page(replies: boolean, cursor?: string) {
+    let suffix = replies ? "?with_replies=1" : "";
+    if (cursor) {
+      if (cursor.length > 2048) throw new Error("Слишком длинный указатель страницы X");
+      suffix += `&cursor=${encodeURIComponent(cursor)}`;
+    }
     const remaining = deadline - Date.now();
     if (remaining <= 0) throw new DOMException("Нет времени на загрузку X", "TimeoutError");
     const timeout =
-      replies === wantThreads ? Math.min(remaining, Math.ceil(options.timeoutMs / 2)) : remaining;
+      !cursor && replies === wantThreads
+        ? Math.min(remaining, Math.ceil(options.timeoutMs / 2))
+        : remaining;
     const raw = await readTrialUrl(endpoint + suffix, timeout, "error", "application/json");
     let payload: unknown;
     try {
@@ -64,19 +70,24 @@ export async function fetchXTimeline(
   }
   let threads = authorThreads(timeline.results, handle, wantThreads && !fallback, options);
   let readCount = timeline.results.length;
+  let next = timeline.cursor?.bottom;
   // Replies can displace an original. Ignore a possible pinned first root
   // when checking whether this page already covers the full time window.
-  if (!fallback && wantThreads && timeline.cursor?.bottom) {
+  if (!fallback && wantThreads && next) {
     const reachedStart = authorThreads(timeline.results, handle)
       .slice(1)
       .some(({ root }) => root.created_timestamp * 1000 < options.since);
     if (!reachedStart) {
       try {
-        const originals = await page(false);
-        threads = authorThreads([...timeline.results, ...originals.results], handle, true, options);
-        readCount += originals.results.length;
+        const older = await page(true, next);
+        // Check the page independently so a valid first page cannot hide
+        // an invalid response. Then join replies across the page boundary.
+        authorThreads(older.results, handle);
+        threads = authorThreads([...timeline.results, ...older.results], handle, true, options);
+        readCount += older.results.length;
+        next = older.cursor?.bottom;
       } catch (error) {
-        warnings.push(`Не удалось дополнить ленту исходными постами X (${String(error)})`);
+        warnings.push(`Не удалось прочитать следующую страницу X (${String(error)})`);
       }
     }
   }
@@ -112,5 +123,5 @@ export async function fetchXTimeline(
         externalUrls,
       };
     });
-  return { items, warnings, readCount, hasMore: Boolean(timeline.cursor?.bottom) };
+  return { items, warnings, readCount, hasMore: Boolean(next) };
 }

@@ -151,15 +151,67 @@ describe("public X collection", () => {
     const request = vi
       .fn()
       .mockResolvedValueOnce(
-        Response.json({ code: 200, results: [pin, reply], cursor: { bottom: "next" } }),
+        Response.json({
+          code: 200,
+          results: [pin, reply],
+          cursor: { bottom: "next?x=1&host=other+/" },
+        }),
       )
       .mockResolvedValueOnce(Response.json({ code: 200, results: [post] }));
     vi.stubGlobal("fetch", request);
     const result = await fetchTrialSource(source, { ...options, xThreads: true });
     expect(result.items.map((item) => item.url)).toEqual([post.url]);
     expect(result.items[0]?.snippet).toContain("A continuation");
-    expect(request.mock.calls[1]?.[0]).toMatch(/\/statuses$/);
+    const url = new URL(request.mock.calls[1]?.[0]);
+    expect(url.origin).toBe("https://api.fxtwitter.com");
+    expect([...url.searchParams]).toEqual([
+      ["with_replies", "1"],
+      ["cursor", "next?x=1&host=other+/"],
+    ]);
+    expect(result.hasMore).toBe(false);
     expect(request).toHaveBeenCalledTimes(2);
+  });
+
+  it("uses at most two pages, ignores repeated roots and keeps the remaining cursor visible", async () => {
+    const older = {
+      ...post,
+      id: "736",
+      url: "https://x.com/OpenAIDevs/status/736",
+      created_timestamp: post.created_timestamp - 2,
+    };
+    const request = vi
+      .fn()
+      .mockResolvedValueOnce(Response.json({ code: 200, results: [post], cursor: { bottom: "1" } }))
+      .mockResolvedValueOnce(
+        Response.json({ code: 200, results: [post, older], cursor: { bottom: "2" } }),
+      );
+    vi.stubGlobal("fetch", request);
+    const result = await fetchTrialSource(source, { ...options, xThreads: true });
+    expect(result.items.map((item) => item.url)).toEqual([post.url, older.url]);
+    expect(result.hasMore).toBe(true);
+    expect(request).toHaveBeenCalledTimes(2);
+    expect(request.mock.calls[1]?.[0]).toContain("with_replies=1&cursor=1");
+  });
+
+  it("keeps verified posts if the cursor is excessive or the next page has the wrong author", async () => {
+    for (const cursor of ["next", "a".repeat(4096)]) {
+      const request = vi
+        .fn()
+        .mockResolvedValueOnce(
+          Response.json({ code: 200, results: [post], cursor: { bottom: cursor } }),
+        )
+        .mockResolvedValueOnce(
+          Response.json({
+            code: 200,
+            results: [{ ...post, author: { ...post.author, id: "0000" } }],
+          }),
+        );
+      vi.stubGlobal("fetch", request);
+      const result = await fetchTrialSource(source, { ...options, xThreads: true });
+      expect(result.items.map((i) => i.url)).toEqual([post.url]);
+      expect(result.warnings?.[0]).toBeTruthy();
+      expect(request).toHaveBeenCalledTimes(cursor === "next" ? 2 : 1);
+    }
   });
 
   it("keeps verified public roots if the replies timeline fails", async () => {
