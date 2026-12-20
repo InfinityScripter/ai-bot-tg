@@ -21,7 +21,7 @@ export const X_TRIAL_ACCOUNTS = [
   { handle: "GoogleDeepMind", purpose: "Исследования и модели Google" },
   { handle: "simonw", purpose: "Инженерная практика LLM и независимые проверки" },
   { handle: "vllm_project", purpose: "Инфраструктура инференса" },
-  { handle: "cursor_ai", purpose: "Программирование с ИИ" },
+  { handle: "build", purpose: "Программирование с ИИ" },
   { handle: "cline", purpose: "Открытые агенты для разработки" },
   { handle: "Alibaba_Qwen", purpose: "Открытые модели Qwen" },
 ];
@@ -32,7 +32,7 @@ export const DEFAULT_TRIAL_SOURCES: TrialSource[] = [
     kind: TrialSourceKind.Reddit,
     handle,
     purpose,
-    url: `https://www.reddit.com/r/${handle}/.rss`,
+    url: `https://www.reddit.com/r/${handle}/`,
   })),
   ...X_TRIAL_ACCOUNTS.map(({ handle, purpose }) => ({
     id: `x/${handle}`,

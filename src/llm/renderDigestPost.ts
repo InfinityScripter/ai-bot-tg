@@ -20,9 +20,11 @@ const SECTIONS: { key: keyof DigestPost["sections"]; header: string }[] = [
 ];
 
 /** One digest line: the linked headline, then the optional takeaway. */
-function renderEntry(entry: DigestEntry): string {
+function renderEntry(entry: DigestEntry, references: DigestPost["references"]): string {
   const note = entry.note?.trim();
-  return `🔹 [${entry.headline}](${entry.url})${note ? `: ${note}` : ""}`;
+  const links =
+    references?.[entry.url]?.map(({ label, url }) => ` · [${label}](${url})`).join("") ?? "";
+  return `🔹 [${entry.headline}](${entry.url})${note ? `: ${note}` : ""}${links}`;
 }
 
 /** Renders the full post body (without the title — the blog shows it above). */
@@ -31,7 +33,9 @@ export function renderDigestMarkdown(post: DigestPost): string {
   for (const { key, header } of SECTIONS) {
     const entries = post.sections[key];
     if (entries.length === 0) continue;
-    blocks.push(`**${header}**\n\n${entries.map(renderEntry).join("\n")}`);
+    blocks.push(
+      `**${header}**\n\n${entries.map((entry) => renderEntry(entry, post.references)).join("\n")}`,
+    );
   }
   return blocks.join("\n\n");
 }

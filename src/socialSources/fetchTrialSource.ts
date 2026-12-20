@@ -1,9 +1,11 @@
 import { truncate } from "../utils.js";
 import { TrialSourceKind } from "./types.js";
+import { isRedditUrl } from "./storyLinks.js";
 import { readTrialUrl } from "./readTrialUrl.js";
 import { fetchXTimeline } from "./fetchXTimeline.js";
 import { extractTrialLinks } from "./extractTrialLinks.js";
 import { mapFeed, rssParser } from "../feeds/parseFeed.js";
+import { createRedditReader } from "./readRedditMentions.js";
 import { parseTelegramChannel } from "../feeds/parseTelegramChannel.js";
 
 import type { TrialRead, TrialSource, TrialResult, TrialOptions } from "./types.js";
@@ -17,7 +19,17 @@ export async function fetchTrialSource(
     let read: TrialRead;
     if (source.kind === TrialSourceKind.X) {
       read = await fetchXTimeline(source, options);
+    } else if (source.kind === TrialSourceKind.Reddit) {
+      const community = source.handle?.toLowerCase();
+      if (!community || !/^[a-z0-9_]{2,21}$/.test(community))
+        throw new Error("Некорректное сообщество Reddit");
+      const readMentions =
+        options.readMentions ?? createRedditReader(options.timeoutMs).readMentions;
+      const { mentions, warnings } = await readMentions();
+      const items = mentions.filter((item) => item.community.toLowerCase() === community);
+      read = { items, readCount: items.length, hasMore: true, warnings };
     } else {
+      if (isRedditUrl(source.url)) throw new Error("Reddit закрыл RSS");
       const raw = await readTrialUrl(source.url, options.timeoutMs);
       if (source.kind === TrialSourceKind.Telegram) {
         const posts = parseTelegramChannel(raw);

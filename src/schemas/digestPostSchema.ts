@@ -1,5 +1,7 @@
 import { z } from "zod";
 
+import type { SourceLink } from "../types.js";
+
 /**
  * Zod schema for the daily digest post the LLM assembles from the queued news
  * candidates. The model returns ONLY structured data — title, intro and four
@@ -47,4 +49,7 @@ export const DigestPostSchema = z.object({
 });
 
 export type DigestEntry = z.infer<typeof DigestEntrySchema>;
-export type DigestPost = z.infer<typeof DigestPostSchema>;
+// Trusted attribution is added after validation, never supplied by the LLM.
+export type DigestPost = z.infer<typeof DigestPostSchema> & {
+  references?: Record<string, SourceLink[]>;
+};

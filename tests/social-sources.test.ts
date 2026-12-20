@@ -21,7 +21,7 @@ const post = {
   url: "https://x.com/OpenAIDevs/status/2110855363616763922",
   text: "Codex update https://developers.openai.com/codex/new?utm_source=x",
   created_timestamp: (now - 3600_000) / 1000,
-  author: { screen_name: "OpenAIDevs" },
+  author: { screen_name: "OpenAIDevs", id: "1633874951508721686", protected: false },
   replying_to: null,
   reposted_by: null,
   raw_text: { facets: [{ type: "url", replacement: "https://developers.openai.com/codex/new" }] },
@@ -30,27 +30,22 @@ const post = {
 afterEach(() => vi.unstubAllGlobals());
 
 describe("public X collection", () => {
-  it("resolves the account, reads its timeline and keeps original posts with dates and links", async () => {
-    const request = vi
-      .fn()
-      .mockResolvedValueOnce(
-        new Response(JSON.stringify({ code: 200, user: { id: "123", screen_name: "OpenAIDevs" } })),
-      )
-      .mockResolvedValueOnce(
-        new Response(
-          JSON.stringify({
-            code: 200,
-            results: [
-              post,
-              { ...post, id: "2", replying_to: { screen_name: "someone" } },
-              { ...post, id: "3", reposted_by: { screen_name: "OpenAIDevs" } },
-              { ...post, id: "4", author: { screen_name: "someone" } },
-              { type: "tombstone" },
-            ],
-            cursor: { bottom: "next-page" },
-          }),
-        ),
-      );
+  it("uses the stable account ID without a profile lookup and keeps original posts with dates and links", async () => {
+    const request = vi.fn().mockResolvedValueOnce(
+      new Response(
+        JSON.stringify({
+          code: 200,
+          results: [
+            post,
+            { ...post, id: "2", replying_to: { screen_name: "someone" } },
+            { ...post, id: "3", reposted_by: { screen_name: "OpenAIDevs" } },
+            { ...post, id: "4", author: { screen_name: "someone" } },
+            { type: "tombstone" },
+          ],
+          cursor: { bottom: "next-page" },
+        }),
+      ),
+    );
     vi.stubGlobal("fetch", request);
 
     const result = await fetchXTimeline(source, options);
@@ -64,8 +59,9 @@ describe("public X collection", () => {
       snippet: expect.stringContaining("Codex update"),
       externalUrls: expect.arrayContaining(["https://developers.openai.com/codex/new"]),
     });
-    expect(request.mock.calls[1]?.[0]).toBe(
-      "https://api.fxtwitter.com/2/profile/id:123/statuses?count=30",
+    expect(request).toHaveBeenCalledTimes(1);
+    expect(request.mock.calls[0]?.[0]).toBe(
+      "https://api.fxtwitter.com/2/profile/id:1633874951508721686/statuses",
     );
     for (const [, init] of request.mock.calls) expect(init.method).toBe("GET");
   });
@@ -77,44 +73,199 @@ describe("public X collection", () => {
     expect(result.items).toEqual([]);
   });
 
-  it("rejects an unexpected profile rather than attributing its posts to our account", async () => {
+  it.each([
+    { ...post.author, id: "123" },
+    { ...post.author, protected: true },
+    { ...post.author, screen_name: "someone" },
+    { screen_name: "OpenAIDevs" },
+  ])("rejects an unverified or non-public author %o", async (author) => {
     const request = vi
       .fn()
-      .mockResolvedValue(
-        new Response(JSON.stringify({ code: 200, user: { id: "123", screen_name: "someone" } })),
-      );
+      .mockResolvedValue(Response.json({ code: 200, results: [{ ...post, author }] }));
     vi.stubGlobal("fetch", request);
-    await expect(fetchXTimeline(source, options)).rejects.toThrow();
+    const result = await fetchTrialSource(source, options);
+    expect(result.items).toEqual([]);
+    expect(result.error).toBeTruthy();
     expect(request).toHaveBeenCalledTimes(1);
   });
 
-  it("reports a rate limit without retrying or publishing", async () => {
-    const request = vi.fn().mockResolvedValue(new Response("", { status: 429 }));
+  it("joins only in-window self replies and keeps the root when a future duplicate comes last", async () => {
+    const reply = {
+      ...post,
+      id: "2",
+      url: "https://x.com/OpenAIDevs/status/2",
+      text: "A correction",
+      replying_to: { status: post.id, url: post.url, screen_name: "OpenAIDevs" },
+    };
+    const future = {
+      ...reply,
+      id: "3",
+      url: "https://x.com/OpenAIDevs/status/3",
+      text: "Tomorrow",
+      created_timestamp: now / 1000 + 60,
+    };
+    const results = [post, reply, future, { ...post, created_timestamp: future.created_timestamp }];
+    const request = vi.fn().mockResolvedValueOnce(Response.json({ code: 200, results }));
+    vi.stubGlobal("fetch", request);
+    const result = await fetchTrialSource(source, { ...options, xThreads: true });
+    expect(request).toHaveBeenCalledTimes(1);
+    expect(request.mock.calls[0]?.[0]).toMatch(/id:1633874951508721686\/statuses\?with_replies=1$/);
+    expect(result.items).toHaveLength(1);
+    expect(result.items[0]?.snippet).toContain("A correction");
+    expect(result.items[0]?.snippet).not.toContain("Tomorrow");
+  });
+
+  it("reads just the replies timeline if originals reach past the window", async () => {
+    const old = {
+      ...post,
+      id: "6",
+      url: "https://x.com/OpenAIDevs/status/6",
+      created_timestamp: options.since / 1000 - 1,
+    };
+    const request = vi
+      .fn()
+      .mockResolvedValueOnce(
+        Response.json({ code: 200, results: [post, old], cursor: { bottom: "next" } }),
+      );
+    vi.stubGlobal("fetch", request);
+    const result = await fetchTrialSource(source, { ...options, xThreads: true });
+    expect(result.items.map((item) => item.url)).toEqual([post.url]);
+    expect(request).toHaveBeenCalledTimes(1);
+    expect(request.mock.calls[0]?.[0]).toContain("with_replies=1");
+  });
+
+  it("backfills originals if replies crowd the page, despite an old pinned root", async () => {
+    const pin = {
+      ...post,
+      id: "6",
+      url: "https://x.com/OpenAIDevs/status/6",
+      created_timestamp: options.since / 1000 - 1,
+    };
+    const reply = {
+      ...post,
+      id: "7",
+      url: "https://x.com/OpenAIDevs/status/7",
+      text: "A continuation",
+      replying_to: { screen_name: "OpenAIDevs", status: post.id, url: post.url },
+    };
+    const request = vi
+      .fn()
+      .mockResolvedValueOnce(
+        Response.json({ code: 200, results: [pin, reply], cursor: { bottom: "next" } }),
+      )
+      .mockResolvedValueOnce(Response.json({ code: 200, results: [post] }));
+    vi.stubGlobal("fetch", request);
+    const result = await fetchTrialSource(source, { ...options, xThreads: true });
+    expect(result.items.map((item) => item.url)).toEqual([post.url]);
+    expect(result.items[0]?.snippet).toContain("A continuation");
+    expect(request.mock.calls[1]?.[0]).toMatch(/\/statuses$/);
+    expect(request).toHaveBeenCalledTimes(2);
+  });
+
+  it("keeps verified public roots if the replies timeline fails", async () => {
+    const request = vi
+      .fn()
+      .mockResolvedValueOnce(new Response("", { status: 500 }))
+      .mockResolvedValueOnce(Response.json({ code: 200, results: [post] }));
+    vi.stubGlobal("fetch", request);
+    const result = await fetchTrialSource(source, { ...options, xThreads: true });
+    expect(result.items.map((item) => item.url)).toEqual([post.url]);
+    expect(result.warnings?.[0]).toContain("500");
+    expect(request.mock.calls[0]?.[0]).toContain("with_replies=1");
+    expect(request.mock.calls[1]?.[0]).toMatch(/\/statuses$/);
+    expect(request).toHaveBeenCalledTimes(2);
+  });
+
+  it("validates a custom public handle directly and does not promote replies", async () => {
+    const custom = {
+      ...post,
+      author: { id: "456", screen_name: "alice", protected: false },
+      url: `https://x.com/alice/status/${post.id}`,
+      replying_to: { screen_name: "bob" },
+    };
+    const request = vi.fn().mockResolvedValue(Response.json({ code: 200, results: [custom] }));
+    vi.stubGlobal("fetch", request);
+    const result = await fetchTrialSource({ ...source, handle: "Alice" }, options);
+    expect(result.error).toBeUndefined();
+    expect(result.items).toEqual([]);
+    expect(request.mock.calls[0]?.[0]).toBe("https://api.fxtwitter.com/2/profile/Alice/statuses");
+  });
+
+  it("keeps the first page when the optional backfill is rate limited", async () => {
+    const request = vi
+      .fn()
+      .mockResolvedValueOnce(
+        Response.json({ code: 200, results: [post], cursor: { bottom: "more" } }),
+      )
+      .mockResolvedValueOnce(new Response("", { status: 429 }));
+    vi.stubGlobal("fetch", request);
+    const result = await fetchTrialSource(source, { ...options, xThreads: true });
+    expect(result.items.map((item) => item.url)).toEqual([post.url]);
+    expect(result.warnings?.[0]).toContain("429");
+    expect(request).toHaveBeenCalledTimes(2);
+  });
+
+  it.each([401, 403, 404, 429])(
+    "stops on HTTP %i without trying another timeline",
+    async (status) => {
+      const request = vi.fn().mockResolvedValue(new Response("", { status }));
+      vi.stubGlobal("fetch", request);
+      const result = await fetchTrialSource(source, { ...options, xThreads: true });
+      expect(result.error).toContain(String(status));
+      expect(request).toHaveBeenCalledTimes(1);
+    },
+  );
+
+  it.each([500, 503])(
+    "uses a verified fallback on HTTP %i without promoting replies",
+    async (status) => {
+      const reply = {
+        ...post,
+        id: "5",
+        url: "https://x.com/OpenAIDevs/status/5",
+        text: "A reply",
+        replying_to: { screen_name: "someone" },
+      };
+      const request = vi
+        .fn()
+        .mockResolvedValueOnce(new Response("", { status }))
+        .mockResolvedValueOnce(Response.json({ code: 200, results: [reply, post] }));
+      vi.stubGlobal("fetch", request);
+      const result = await fetchTrialSource(source, options);
+      expect(result.error).toBeUndefined();
+      expect(result.warnings?.[0]).toContain(String(status));
+      expect(result.items.map((item) => item.url)).toEqual([post.url]);
+      expect(request.mock.calls[1]?.[0]).toContain("/statuses?with_replies=1");
+      expect(request).toHaveBeenCalledTimes(2);
+    },
+  );
+
+  it("has a bounded second chance on a timeout and reports a hard failure if it also fails", async () => {
+    const request = vi
+      .fn()
+      .mockRejectedValueOnce(new DOMException("slow", "TimeoutError"))
+      .mockResolvedValueOnce(new Response("", { status: 500 }));
     vi.stubGlobal("fetch", request);
     const result = await fetchTrialSource(source, options);
-    expect(result.error).toContain("429");
-    expect(request).toHaveBeenCalledTimes(1);
+    expect(result.error).toContain("500");
+    expect(result.error).toContain("Timeout");
+    expect(request).toHaveBeenCalledTimes(2);
   });
 
   it("drops stale, future and duplicate posts even when a pinned post leads the timeline", async () => {
-    const request = vi
-      .fn()
-      .mockResolvedValueOnce(
-        new Response(JSON.stringify({ code: 200, user: { id: "123", screen_name: "OpenAIDevs" } })),
-      )
-      .mockResolvedValueOnce(
-        new Response(
-          JSON.stringify({
-            code: 200,
-            results: [
-              { ...post, created_timestamp: (options.since - 1) / 1000 },
-              { ...post, created_timestamp: (now + 86400_000) / 1000 },
-              post,
-              post,
-            ],
-          }),
-        ),
-      );
+    const request = vi.fn().mockResolvedValueOnce(
+      new Response(
+        JSON.stringify({
+          code: 200,
+          results: [
+            { ...post, created_timestamp: (options.since - 1) / 1000 },
+            { ...post, created_timestamp: (now + 86400_000) / 1000 },
+            post,
+            post,
+          ],
+        }),
+      ),
+    );
     vi.stubGlobal("fetch", request);
     const result = await fetchTrialSource(source, options);
     expect(result.error).toBeUndefined();
@@ -124,7 +275,7 @@ describe("public X collection", () => {
 });
 
 describe("RSS trials", () => {
-  it("reads Reddit Atom and retains the linked primary material", async () => {
+  it("reads an archived Atom feed and retains the linked primary material", async () => {
     vi.stubGlobal(
       "fetch",
       vi.fn().mockResolvedValue(
@@ -141,9 +292,9 @@ describe("RSS trials", () => {
     const result = await fetchTrialSource(
       {
         ...source,
-        kind: TrialSourceKind.Reddit,
-        id: "reddit/LocalLLaMA",
-        url: "https://www.reddit.com/r/LocalLLaMA/.rss",
+        kind: TrialSourceKind.Rss,
+        id: "archive/LocalLLaMA",
+        url: "https://archive.example/local.xml",
       },
       options,
     );
@@ -160,7 +311,7 @@ describe("RSS trials", () => {
       "fetch",
       vi.fn().mockResolvedValue(new Response("<html>Verify you are human</html>")),
     );
-    const result = await fetchTrialSource({ ...source, kind: TrialSourceKind.Reddit }, options);
+    const result = await fetchTrialSource({ ...source, kind: TrialSourceKind.Rss }, options);
     expect(result.error).toBeTruthy();
   });
 });

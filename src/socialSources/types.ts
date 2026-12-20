@@ -22,13 +22,25 @@ export interface TrialOptions {
   limit: number;
   timeoutMs: number;
   xThreads?: boolean;
+  readMentions?: () => Promise<RedditSnapshot>;
 }
 
 export interface TrialItem extends FeedItem {
   externalUrls: string[];
 }
 
+export interface RedditMention extends TrialItem {
+  community: string;
+  publishedAt: number;
+}
+
+export interface RedditSnapshot {
+  mentions: RedditMention[];
+  warnings: string[];
+}
+
 export interface TrialRead {
+  warnings?: string[];
   items: TrialItem[];
   readCount: number;
   hasMore: boolean;

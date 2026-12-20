@@ -1,6 +1,8 @@
 import { CONFIG } from "../config.js";
 import { TrialSourceKind } from "./types.js";
+import { mapLimited } from "../mapLimited.js";
 import { fetchTrialSource } from "./fetchTrialSource.js";
+import { createRedditReader } from "./readRedditMentions.js";
 import { socialSourcesFor } from "./defaultSocialSources.js";
 
 import type { TrialSource, TrialResult } from "./types.js";
@@ -17,7 +19,9 @@ export async function fetchSocialSources(
     CONFIG.REDDIT_SOURCE_COMMUNITIES,
   ),
   now: number = Date.now(),
+  readMentions = createRedditReader(15_000).readMentions,
 ) {
+  const warnings = new Set<string>();
   async function read(source: TrialSource): Promise<TrialResult> {
     const xThreads = CONFIG.DIGEST_X_THREADS === "on";
     const key = `${xThreads}:${source.id}:${source.url}`;
@@ -26,27 +30,32 @@ export async function fetchSocialSources(
     const result = await fetchTrialSource(source, {
       now,
       xThreads,
+      readMentions,
       since: now - WINDOW_MS,
       limit: 50,
       timeoutMs: 15_000,
     });
     cache.set(key, { at: now, result });
+    for (const warning of result.warnings ?? []) {
+      const prefix = source.kind === TrialSourceKind.Reddit ? "reddit" : source.id;
+      warnings.add(`[social-sources] ${prefix}: ${warning}`);
+    }
     if (result.error) console.warn(`[social-sources] ${source.id}: ${result.error}`);
-    else console.log(`[social-sources] ${source.id}: ${result.items.length}/${result.readCount}`);
+    else {
+      const note = source.kind === TrialSourceKind.Reddit ? " (упоминания в обзорах)" : "";
+      console.log(
+        `[social-sources] ${source.id}: ${result.items.length}/${result.readCount}${note}`,
+      );
+    }
     return result;
   }
   const x = sources.filter((source) => source.kind === TrialSourceKind.X);
   const reddit = sources.filter((source) => source.kind === TrialSourceKind.Reddit);
-  const redditRead = async () => {
-    const results: TrialResult[] = [];
-    for (const source of reddit) {
-      results.push(await read(source));
-      if (reddit.indexOf(source) < reddit.length - 1)
-        await new Promise((done) => setTimeout(done, 2000));
-    }
-    return results;
-  };
-  const [xResults, redditResults] = await Promise.all([Promise.all(x.map(read)), redditRead()]);
+  const [xResults, redditResults] = await Promise.all([
+    mapLimited(x, 3, read),
+    Promise.all(reddit.map(read)),
+  ]);
+  for (const warning of warnings) console.warn(warning);
   return [...xResults, ...redditResults].flatMap(({ items }) =>
     items.filter(
       (item) =>

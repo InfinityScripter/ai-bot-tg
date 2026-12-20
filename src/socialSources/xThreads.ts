@@ -1,6 +1,9 @@
 import type { z } from "zod";
 
+import { X_ACCOUNT_IDS } from "./defaultSocialSources.js";
 import { TrialXPostSchema, TrialXParentSchema } from "../schemas/trialXSchema.js";
+
+import type { TrialOptions } from "./types.js";
 
 type Post = z.infer<typeof TrialXPostSchema>;
 
@@ -16,25 +19,44 @@ function matches(url: string, handle: string, id: string) {
   );
 }
 
-/** Replies outside the visible page cannot prove that a thread is complete. */
-export function authorThreads(raw: unknown[], account: string, join = false) {
-  const handle = account.toLowerCase();
+function authorPosts(raw: unknown[], handle: string, window?: Pick<TrialOptions, "now" | "since">) {
   const posts = new Map<string, Post>();
+  let authorId: string | undefined = X_ACCOUNT_IDS.get(handle);
   let recognized = false;
   for (const candidate of raw) {
     const parsed = TrialXPostSchema.safeParse(candidate);
     if (!parsed.success) continue;
-    recognized = true;
     const post = parsed.data;
+    if (post.reposted_by) {
+      recognized = true;
+      continue;
+    }
     if (
-      post.reposted_by ||
+      (authorId && post.author.id !== authorId) ||
       post.author.screen_name.toLowerCase() !== handle ||
       !matches(post.url, handle, post.id)
     )
       continue;
-    posts.set(post.id, post);
+    authorId ??= post.author.id;
+    recognized = true;
+    const at = post.created_timestamp * 1000;
+    if (window && (at < window.since || at > window.now)) continue;
+    if (!posts.has(post.id)) posts.set(post.id, post);
   }
-  if (raw.length && !recognized) throw new Error("Формат сообщений X не распознан");
+  if (raw.length && !recognized)
+    throw new Error("Не подтверждены формат или открытый автор сообщений X");
+  return posts;
+}
+
+/** Replies outside the visible page cannot prove that a thread is complete. */
+export function authorThreads(
+  raw: unknown[],
+  account: string,
+  join?: boolean,
+  window?: Pick<TrialOptions, "now" | "since">,
+) {
+  const handle = account.toLowerCase();
+  const posts = authorPosts(raw, handle, window);
   const children = new Map<string, Post[]>();
   if (join) {
     for (const post of posts.values()) {

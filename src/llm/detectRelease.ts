@@ -2,6 +2,8 @@ import { completeChatJson } from "./chatCompletion.js";
 import { resolveActiveProvider } from "./providers.js";
 import { ProviderName, CandidateKind } from "../enums.js";
 import { additionalSourceContext } from "./sourceMaterials.js";
+import { isRedditMention } from "../socialSources/storyLinks.js";
+import { runtimeUpdate } from "../socialSources/runtimeUpdates.js";
 import { VENDOR_MARKERS, RELEASE_MARKERS } from "./releaseMarkers.js";
 
 import type { FeedItem } from "../types.js";
@@ -17,6 +19,7 @@ import type { CandidateStore } from "../store/index.js";
  */
 export function isReleaseItem(item: FeedItem): boolean {
   const hay = [item, ...(item.relatedSources ?? [])]
+    .filter((source) => !isRedditMention(source) && !runtimeUpdate(source))
     .map((source) => `${source.title} ${source.snippet}`)
     .join("\n")
     .toLowerCase();

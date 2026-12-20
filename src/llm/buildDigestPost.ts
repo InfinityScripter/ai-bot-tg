@@ -5,6 +5,7 @@ import { completeChatJson } from "./chatCompletion.js";
 import { resolveActiveProvider } from "./providers.js";
 import { bindReferences } from "./editorialReferences.js";
 import { ProviderName, CandidateState } from "../enums.js";
+import { withDigestAttribution } from "./digestAttribution.js";
 import { DigestPostSchema } from "../schemas/digestPostSchema.js";
 import { digestContext, type DigestSources } from "./digestPostPrompt.js";
 import { sameDigestFacts, checkDigestEvidence } from "./digestEvidence.js";
@@ -146,7 +147,7 @@ export async function buildDigestPost(
 ): Promise<DigestPost> {
   const { provider, model } = resolveActiveProvider(store);
   if (provider === ProviderName.Mock) {
-    return mockDigestPost(candidates);
+    return withDigestAttribution(mockDigestPost(candidates), candidates);
   }
   const experimental = CONFIG.DIGEST_EDITORIAL === "on";
   if (experimental && provider === ProviderName.Codex) {
@@ -189,7 +190,9 @@ export async function buildDigestPost(
   const raw = await generate(system, user, CONFIG.REWRITE_TEMPERATURE);
   const post = finalizeDigestPost(raw, urls, experimental ? items : undefined);
   // A second pass checks attribution and conditions; never publish an unreviewed draft.
-  if (experimental) return reviewDigest(post, items, generate);
-  checkDigestEvidence(post, items);
-  return humanizeDigest(post);
+  if (!experimental) checkDigestEvidence(post, items);
+  const reviewed = experimental
+    ? await reviewDigest(post, items, generate)
+    : await humanizeDigest(post);
+  return withDigestAttribution(reviewed, candidates);
 }

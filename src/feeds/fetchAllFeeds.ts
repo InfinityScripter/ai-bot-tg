@@ -3,9 +3,11 @@ import { readCapped } from "./fetchHtml.js";
 import { mapLimited } from "../mapLimited.js";
 import { resolveFeeds } from "./defaultFeeds.js";
 import { fetchOgImage } from "./scrapeOgImage.js";
-import { DEEPMIND_FEED_URL } from "./defaultFeedUrls.js";
 import { mapFeed, rssParser, parseFeedUrl } from "./parseFeed.js";
+import { createRedditReader } from "../socialSources/readRedditMentions.js";
 import { fetchSocialSources } from "../socialSources/fetchSocialSources.js";
+import { isRedditUrl, isSocialSourceUrl } from "../socialSources/storyLinks.js";
+import { DEEPMIND_FEED_URL, LATENT_SPACE_FEED_URL } from "./defaultFeedUrls.js";
 
 import type { FeedItem } from "../types.js";
 
@@ -32,12 +34,24 @@ export async function fetchAllFeeds(
   feeds?: string[],
   deferredImages?: Set<string>,
 ): Promise<FeedItem[]> {
-  const social = feeds === undefined ? fetchSocialSources() : Promise.resolve([]);
+  const { readLatent, readMentions } = createRedditReader(10_000);
+  const social =
+    feeds === undefined
+      ? fetchSocialSources(undefined, Date.now(), readMentions)
+      : Promise.resolve([]);
   const urls = feeds ?? resolveFeeds();
   const started = Date.now();
   logMemory("rss-start", { feeds: urls.length });
   const groups = await mapLimited(urls, 4, async (url) => {
     try {
+      if (isRedditUrl(url)) {
+        console.warn(
+          "[feeds] Reddit закрыл RSS. Для ссылок на обсуждения укажите REDDIT_SOURCE_COMMUNITIES",
+        );
+        return [];
+      }
+      if (url === LATENT_SPACE_FEED_URL || url === "https://www.latent.space/feed")
+        return mapFeed(await readLatent());
       if (url === DEEPMIND_FEED_URL) return await readDeepMind();
       return mapFeed(await parseFeedUrl(url));
     } catch (error) {
@@ -62,7 +76,8 @@ export async function fetchAllFeeds(
 export async function loadFeedImages(items: FeedItem[], pending?: Set<string>) {
   const started = Date.now();
   const missing = items.filter(
-    (item) => !item.imageUrl && (!pending || pending.has(item.dedupKey)),
+    (item) =>
+      !item.imageUrl && !isSocialSourceUrl(item.url) && (!pending || pending.has(item.dedupKey)),
   );
   await mapLimited(missing, 4, async (item) => {
     item.imageUrl = await fetchOgImage(item.url);

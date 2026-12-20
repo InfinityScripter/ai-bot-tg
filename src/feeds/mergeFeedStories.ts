@@ -1,7 +1,8 @@
 import { canonicalizeStoryUrl } from "../utils.js";
 import { toStorySource } from "../store/storySources.js";
+import { runtimeUpdate } from "../socialSources/runtimeUpdates.js";
 import { feedItemFromCandidate } from "../store/feedItemFromCandidate.js";
-import { storyLinksOf, isSocialSourceUrl } from "../socialSources/storyLinks.js";
+import { storyLinksOf, isRedditMention, isSocialSourceUrl } from "../socialSources/storyLinks.js";
 
 import type { FeedItem } from "../types.js";
 import type { CandidateStore } from "../store/index.js";
@@ -12,14 +13,41 @@ function storyKeysOf(item: FeedItem): string[] {
   return links.filter((link) => link !== primary).length <= 1 ? links : primary ? [primary] : [];
 }
 
+function addCoverage(primary: FeedItem, item: FeedItem) {
+  // A fresh announcement may link to an older model card. The joined
+  // batch stays fresh without changing the original article or stored age.
+  if (
+    !isRedditMention(item) &&
+    item.publishedAt !== null &&
+    (primary.publishedAt === null || item.publishedAt > primary.publishedAt)
+  )
+    primary.publishedAt = item.publishedAt;
+  const sources = primary.relatedSources ?? [];
+  for (const source of [toStorySource(item), ...(item.relatedSources ?? [])]) {
+    if (
+      source.dedupKey !== primary.dedupKey &&
+      !sources.some((other) => other.dedupKey === source.dedupKey)
+    )
+      sources.push(source);
+  }
+  primary.relatedSources = sources;
+}
+
 /**
  * Join explicit coverage before spending on classification. Roundups linking
  * several materials are indexed by their own URL only; shared site navigation
  * and a whole repository cannot silently collapse unrelated announcements.
  */
 export function mergeFeedStories(items: FeedItem[], store: CandidateStore): FeedItem[] {
-  const known = new Map<string, { item: FeedItem; id?: number }>();
-  function index(target: { item: FeedItem; id?: number }) {
+  type Story = { item: FeedItem; id?: number };
+  const known = new Map<string, Story>();
+  const runtimes = new Map<string, { target: Story; label: string; at: number }>();
+  function index(target: Story) {
+    // Keep the original timestamp, even if an additional source is newer.
+    const update = runtimeUpdate(target.item);
+    if (update && target.item.publishedAt !== null && !runtimes.has(update.key)) {
+      runtimes.set(update.key, { target, label: update.label, at: target.item.publishedAt });
+    }
     const keys = storyKeysOf(target.item);
     for (const source of target.item.relatedSources ?? [])
       keys.push(...storyLinksOf({ url: source.url, snippet: "" }));
@@ -53,25 +81,21 @@ export function mergeFeedStories(items: FeedItem[], store: CandidateStore): Feed
           ),
       ),
     ];
-    const target = matches.length === 1 ? matches[0] : undefined;
+    let target = matches.length === 1 ? matches[0] : undefined;
+    const update = runtimeUpdate(item);
+    if (update && !matches.length && item.publishedAt !== null) {
+      const peer = runtimes.get(update.key);
+      if (
+        peer &&
+        peer.label !== update.label &&
+        Math.abs(peer.at - item.publishedAt) <= 86_400_000
+      ) {
+        ({ target } = peer);
+      }
+    }
     if (target) {
       if (target.id !== undefined) store.mergeStorySource(target.id, item);
-      // A fresh announcement may link to an older model card. The joined
-      // batch stays fresh without changing the original article or stored age.
-      if (
-        item.publishedAt !== null &&
-        (target.item.publishedAt === null || item.publishedAt > target.item.publishedAt)
-      )
-        target.item.publishedAt = item.publishedAt;
-      const sources = target.item.relatedSources ?? [];
-      for (const source of [toStorySource(item), ...(item.relatedSources ?? [])]) {
-        if (
-          source.dedupKey !== target.item.dedupKey &&
-          !sources.some((other) => other.dedupKey === source.dedupKey)
-        )
-          sources.push(source);
-      }
-      target.item.relatedSources = sources;
+      addCoverage(target.item, item);
       index(target);
       continue;
     }

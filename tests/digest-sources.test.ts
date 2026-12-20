@@ -116,7 +116,7 @@ function post(id: string, parent?: string, handle = "alice") {
     type: "status",
     id,
     url: url(id),
-    author: { screen_name: handle },
+    author: { screen_name: handle, id: "123", protected: false },
     text: id,
     created_timestamp: 10,
     replying_to: parent ? { screen_name: handle, status: parent, url: url(parent) } : null,

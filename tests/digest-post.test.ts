@@ -31,6 +31,17 @@ function rawDigest(overrides: Partial<DigestPost> = {}): string {
 }
 
 describe("finalizeDigestPost", () => {
+  it("discards attribution links supplied by the model", () => {
+    const raw = rawDigest({
+      references: {
+        "https://ex.com/a": [{ label: "Latent Space", url: "https://spoof.invalid/p/example" }],
+      },
+    });
+    const post = finalizeDigestPost(raw, ALLOWED);
+    expect(post.references).toBeUndefined();
+    expect(renderDigestMarkdown(post)).not.toContain("spoof.invalid");
+  });
+
   it("accepts a valid digest and keeps allow-listed entries", () => {
     const post = finalizeDigestPost(rawDigest(), ALLOWED);
     expect(post.title).toBe("Что нового в мире AI");

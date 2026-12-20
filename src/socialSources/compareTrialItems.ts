@@ -1,4 +1,5 @@
 import { canonicalizeUrl } from "../utils.js";
+import { isRedditMention, mentionPublisher } from "./storyLinks.js";
 
 import type { TrialItem, TrialResult } from "./types.js";
 
@@ -7,6 +8,7 @@ function itemLinks(item: TrialItem): string[] {
     ...new Set(
       [item.url, ...item.externalUrls]
         .filter((url) => {
+          if (isRedditMention(item) && mentionPublisher(url)) return false;
           try {
             const { hostname, pathname } = new URL(url);
             const host = hostname.replace(/^www\./, "");

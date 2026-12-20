@@ -7,6 +7,7 @@ import { TrialSourceKind } from "../src/socialSources/types.js";
 import { DEFAULT_CHANNELS } from "../src/feeds/defaultChannelList.js";
 import { fetchTrialSource } from "../src/socialSources/fetchTrialSource.js";
 import { compareTrialItems } from "../src/socialSources/compareTrialItems.js";
+import { createRedditReader } from "../src/socialSources/readRedditMentions.js";
 import { DEFAULT_TRIAL_SOURCES } from "../src/socialSources/defaultTrialSources.js";
 
 import type { TrialSource, TrialResult } from "../src/socialSources/types.js";
@@ -38,7 +39,8 @@ async function main(): Promise<void> {
   }
   const startedAt = new Date().toISOString();
   const now = Date.now();
-  const options = { now, since: now - days * 86400_000, limit, timeoutMs };
+  const { readMentions } = createRedditReader(timeoutMs);
+  const options = { now, readMentions, since: now - days * 86400_000, limit, timeoutMs };
   const out = resolve(values.out ?? `outputs/source-trial/${startedAt.replace(/[:.]/g, "-")}`);
   await mkdir(out, { recursive: true });
   async function collect(sources: TrialSource[]): Promise<TrialResult[]> {
@@ -53,8 +55,8 @@ async function main(): Promise<void> {
         resolve(out, "progress.json"),
         JSON.stringify({ startedAt, cohort: sources[0]?.id, results }, null, 2),
       );
-      if (source.kind === TrialSourceKind.Reddit)
-        await new Promise((done) => setTimeout(done, 2000));
+      for (const warning of result.warnings ?? [])
+        console.warn(`[source-trial] ${source.id}: ${warning}`);
     }
     return results;
   }
@@ -91,21 +93,23 @@ async function main(): Promise<void> {
   const candidateItems = candidates.reduce((sum, result) => sum + result.items.length, 0);
   const baselineItems = baseline.reduce((sum, result) => sum + result.items.length, 0);
   const failures = [...candidates, ...baseline].filter(({ error }) => error);
+  const partial = candidates.filter(({ warnings }) => warnings?.length);
   const lines = [
     "# Пробный сбор дополнительных источников",
     "",
     `Окно: ${new Date(options.since).toISOString()} — ${startedAt}.`,
     `Новые источники: ${candidateItems} записей; текущие списки: ${baselineItems}.`,
-    `Совпадение исходной ссылки: ${compared.filter(({ overlap }) => overlap.length).length}. Ошибок источников: ${failures.length}.`,
+    `Совпадение исходной ссылки: ${compared.filter(({ overlap }) => overlap.length).length}. Ошибок источников: ${failures.length}. Источников с предупреждениями: ${partial.length}.`,
     "",
     "Сохранён локальный снимок. Публикаций, отправок, вызовов LLM и записей в рабочую очередь нет.",
+    "Для Reddit сохранены упоминания в обзорах. Дата относится к обзору, время исходной публикации неизвестно.",
     "Отсутствие совпавшей ссылки не доказывает новизну темы. RSS и Telegram возвращают ограниченные страницы; боевые переопределения списков не читались.",
     "",
     "| Источник | Прочитано | В окне | Результат |",
     "| --- | ---: | ---: | --- |",
     ...candidates.map(
-      ({ source, readCount, items, error }) =>
-        `| ${source.id} | ${readCount} | ${items.length} | ${error?.replace(/\n/g, " ").slice(0, 160) ?? "Прочитан снимок"} |`,
+      ({ source, readCount, items, error, warnings }) =>
+        `| ${source.id} | ${readCount} | ${items.length} | ${(error || warnings?.join(" · ") || "Прочитан снимок").replace(/[\r\n|]/g, " ").slice(0, 450)} |`,
     ),
     "",
     "## Ошибки сравнения с текущими источниками",

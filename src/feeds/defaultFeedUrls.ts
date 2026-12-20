@@ -4,6 +4,7 @@
  * is editable without touching parsing logic, and importable by tests.
  */
 
+export const LATENT_SPACE_FEED_URL = "https://latent.space/feed";
 export const DEEPMIND_FEED_URL = "https://deepmind.google/blog/rss.xml";
 
 // Russian-first TECH feeds — dev/IT, hardware, AI/ML. Chosen for delivering
@@ -42,11 +43,9 @@ export const DEFAULT_FEEDS: string[] = [
   "https://news.mit.edu/topic/mitartificial-intelligence2-rss.xml", // MIT News AI
   "https://github.blog/ai-and-ml/feed/", // GitHub Blog AI/ML
   "https://importai.substack.com/feed", // Import AI (Jack Clark)
-  "https://www.latent.space/feed", // Latent Space
+  LATENT_SPACE_FEED_URL, // Shared with the reader for links to Reddit discussions.
   "https://lastweekin.ai/feed", // Last Week in AI
   "https://www.interconnects.ai/feed", // Interconnects (Nathan Lambert)
-  // Discussions — Reddit sometimes rate-limits bots; per-feed fail-soft covers it.
-  "https://www.reddit.com/r/LocalLLaMA/.rss", // r/LocalLLaMA
   // OpenAI news RSS dropped: serves gzip that rss-parser can't decode (parse error).
   // Anthropic (anthropic.com/rss.xml) and Meta (ai.meta.com/blog/rss/) return HTML, not RSS.
   // Ollama/Mistral: no RSS (404); Stability returns HTML — all rechecked 2026-08-18.

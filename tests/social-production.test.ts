@@ -41,12 +41,17 @@ it("enables exactly the agreed accounts and communities, with no XDA or duplicat
     "x/OpenAIDevs",
     "x/ollama",
     "x/vllm_project",
-    "x/cursor_ai",
+    "x/build",
     "x/cline",
     "reddit/ClaudeCode",
     "reddit/ClaudeAI",
+    "reddit/LocalLLaMA",
   ]);
   expect(socialSourcesFor("", "")).toEqual([]);
+  expect(
+    socialSourcesFor("@cursor_ai,build,BUILD", "ClaudeCode,claudecode").map((s) => s.id),
+  ).toEqual(["x/build", "reddit/ClaudeCode"]);
+  expect(sources.some((s) => s.url.endsWith(".rss"))).toBe(false);
 });
 
 it("reuses a short-lived snapshot but fetches again after the cooldown", async () => {
