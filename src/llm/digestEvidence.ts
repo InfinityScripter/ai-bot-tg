@@ -122,15 +122,10 @@ function facts(source: string, expandImplied = false): string[] {
     const unit = ALIASES.find(([pattern]) => pattern.test(suffix))?.[1] ?? suffix;
     const sign = /(?:^|[^\p{L}\d])([-+−])[$€£₽]?$/u.exec(left)?.[1]?.replace("−", "-") ?? "";
     // Preserve dotted versions (1.10 must not become 1.1), but "$2.20" is "2,20 $".
-    const version = !currency && !unit && raw.includes(".") && !/\s/.test(raw);
-    const value = version ? raw : numbersOf(raw).join(".");
+    const money = currency || /^[€£₽$]$/u.test(unit);
+    const value = !money && raw.includes(".") && !/\s/.test(raw) ? raw : numbersOf(raw).join(".");
     const tail = rest.slice(suffix.length).trimStart();
-    const period =
-      unit === "tokens"
-        ? tokenPeriod(tail)
-        : currency || /^[€£₽$]$/u.test(unit)
-          ? billingPeriod(tail)
-          : "";
+    const period = unit === "tokens" ? tokenPeriod(tail) : money ? billingPeriod(tail) : "";
     const fact = sign + value + magnitude + (currency ?? "") + unit + period;
     values.push(fact);
     // A bare "B" in a model size can be spelled out as billions of parameters.
@@ -144,9 +139,10 @@ function facts(source: string, expandImplied = false): string[] {
     if (expandImplied && magnitude && !unit && /^-?(?:context|контекст)/iu.test(rest))
       values.push(`${fact}tokens`);
     // "с 2,52 до 9,48 ток/с": the first figure of a range shares the unit of the second.
+    // A spaced dash is punctuation: "Gemini 3 — 50% cheaper" is not a range.
     if (expandImplied && bare && unit && !magnitude) {
-      const between = text.slice(bare.end, match.index).trim();
-      if (/^(?:до|to|[-–—])$/iu.test(between)) values.push(bare.fact + unit + period);
+      const between = text.slice(bare.end, match.index);
+      if (/^(?:\s+(?:до|to)\s+|[-–—])$/iu.test(between)) values.push(bare.fact + unit + period);
     }
     bare = fact === value ? { fact, end: match.index + raw.length } : undefined;
   }

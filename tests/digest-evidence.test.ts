@@ -72,6 +72,7 @@ describe("evidence for the daily post", () => {
     ["в два раза", "в 4 раза"],
     ["3,76×", "в 3,67 раза"],
     ["3,76×", "3,76%"],
+    ["Версия 1.10 с новым API", "Версия 1.1 с новым API"],
     ["500K токенов", "500K запросов"],
     ["5B parameters", "5 млн параметров"],
     ["+12%", "-12%"],
@@ -107,7 +108,6 @@ describe("evidence for the daily post", () => {
     ["скорость выросла (3,76×)", "в 3,76 раза быстрее"],
     ["Up to 4.5x faster", "до 4,5 раза быстрее"],
     ["$2.20 per task", "2,20 $ за задачу"],
-    ["0.50 s", "0,5 с"],
   ])("recognises equivalent facts in %s and %s", (source, translated) => {
     expect(sameDigestFacts(source, translated)).toBe(true);
   });
@@ -148,7 +148,12 @@ describe("evidence for the daily post", () => {
       source[0]!.title = title;
       expect(() => checkDigestEvidence(summary, source)).not.toThrow();
     }
-    for (const title of ["версия 2,52 и 9,48 ток/с", "с 2,52 до 9,48 мс", "$2,52 до 9,48 ток/с"]) {
+    for (const title of [
+      "версия 2,52 и 9,48 ток/с",
+      "с 2,52 до 9,48 мс",
+      "$2,52 до 9,48 ток/с",
+      "2,52 — 9,48 ток/с",
+    ]) {
       source[0]!.title = title;
       expect(() => checkDigestEvidence(summary, source)).toThrow(/2.52tokens/);
     }

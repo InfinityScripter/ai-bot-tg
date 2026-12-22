@@ -195,6 +195,7 @@ export async function buildDigestPost(
     );
   // The model sometimes picks two items out of fifteen: one more try saves the day's issue.
   const post = await draft().catch((err) => {
+    if (!experimental) throw err;
     console.warn(`[editorial] draft failed, asking again: ${String(err)}`);
     return draft();
   });
