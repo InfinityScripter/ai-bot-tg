@@ -187,8 +187,17 @@ export async function buildDigestPost(
       refusalLabel: "собирать дайджест-пост",
     });
   const urls = new Set(items.map((item) => item.url));
-  const raw = await generate(system, user, CONFIG.REWRITE_TEMPERATURE);
-  const post = finalizeDigestPost(raw, urls, experimental ? items : undefined);
+  const draft = async () =>
+    finalizeDigestPost(
+      await generate(system, user, CONFIG.REWRITE_TEMPERATURE),
+      urls,
+      experimental ? items : undefined,
+    );
+  // The model sometimes picks two items out of fifteen: one more try saves the day's issue.
+  const post = await draft().catch((err) => {
+    console.warn(`[editorial] draft failed, asking again: ${String(err)}`);
+    return draft();
+  });
   // A second pass checks attribution and conditions; never publish an unreviewed draft.
   if (!experimental) checkDigestEvidence(post, items);
   const reviewed = experimental

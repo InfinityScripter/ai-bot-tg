@@ -96,35 +96,37 @@ export async function reviewDigest(
     .replaceAll("<", "\\u003c")
     .replaceAll(">", "\\u003e");
   if (user.length + SYSTEM.length > 32000) throw new Error("Выпуск слишком велик для проверки.");
-  const review = async (system: string) =>
-    applyReport(report.parse(JSON.parse((await ask(system, user)) ?? "null")), draft, sources);
+  const tooFew = (post: DigestPost) =>
+    Object.values(post.sections).flat().length < CONFIG.DIGEST_MIN_ITEMS;
+  const review = async (system: string) => {
+    const post = applyReport(report.parse(JSON.parse((await ask(system, user)) ?? "null")), draft);
+    if (!tooFew(post)) checkDigestEvidence(post, sources, true);
+    return post;
+  };
   // One bad verdict or figure cancelled the whole issue of 2026-12-22. Never guess the
   // right text (the draft may be what was rejected): ask once more, naming the figure.
-  return review(SYSTEM).catch((err) => {
+  const post = await review(SYSTEM).catch((err) => {
     console.warn(`[editorial] review failed, asking again: ${String(err)}`);
     const fact = err instanceof DigestEvidenceError && err.fact;
     return review(SYSTEM + RETRY + (fact ? ` Not in the source: ${fact}.` : ""));
   });
+  // An editorial verdict, not a broken report: asking again would press for weak items.
+  if (tooFew(post)) throw new Error("После проверки осталось мало материалов.");
+  return post;
 }
 
-function applyReport(
-  answer: z.infer<typeof report>,
-  draft: DigestPost,
-  sources: DigestSources,
-): DigestPost {
+function applyReport(answer: z.infer<typeof report>, draft: DigestPost): DigestPost {
   const checks = new Map(answer.checks.map((c) => [c.id, c]));
   const count = Object.values(draft.sections).flat().length;
   if (checks.size !== count || checks.size !== answer.checks.length)
     throw new Error("Проверены не все пункты выпуска.");
   let index = 0;
-  let kept = 0;
   function apply(section: DigestEntry[]) {
     return section.flatMap((entry): DigestEntry[] => {
       index += 1;
       const decision = checks.get(index);
       if (!decision) throw new Error("В ответе нет проверки пункта.");
       if (decision.action === "drop") return [];
-      kept += 1;
       if (decision.action === "keep") return [entry];
       const { headline, note, conditions, limitation } = decision;
       const proof = entry.evidence!;
@@ -143,7 +145,7 @@ function applyReport(
     });
   }
   const { hot, news, materials, cases } = draft.sections;
-  const post = DigestPostSchema.parse({
+  return DigestPostSchema.parse({
     title: answer.title,
     intro: answer.intro,
     sections: {
@@ -153,7 +155,4 @@ function applyReport(
       cases: apply(cases),
     },
   });
-  if (kept < CONFIG.DIGEST_MIN_ITEMS) throw new Error("После проверки осталось мало материалов.");
-  checkDigestEvidence(post, sources, true);
-  return post;
 }

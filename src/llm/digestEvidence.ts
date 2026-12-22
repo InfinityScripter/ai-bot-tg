@@ -68,6 +68,7 @@ function tokenPeriod(tail: string): string {
 
 function facts(source: string, expandImplied = false): string[] {
   const values: string[] = [];
+  let bare: { fact: string; end: number } | undefined;
   const text = source
     .replace(/(\d)к(?!\p{L})/giu, "$1K")
     .replace(
@@ -120,8 +121,9 @@ function facts(source: string, expandImplied = false): string[] {
       suffix = "";
     const unit = ALIASES.find(([pattern]) => pattern.test(suffix))?.[1] ?? suffix;
     const sign = /(?:^|[^\p{L}\d])([-+−])[$€£₽]?$/u.exec(left)?.[1]?.replace("−", "-") ?? "";
-    // Preserve dotted versions (1.10 must not become 1.1).
-    const value = raw.includes(".") && !/\s/.test(raw) ? raw : numbersOf(raw).join(".");
+    // Preserve dotted versions (1.10 must not become 1.1), but "$2.20" is "2,20 $".
+    const version = !currency && !unit && raw.includes(".") && !/\s/.test(raw);
+    const value = version ? raw : numbersOf(raw).join(".");
     const tail = rest.slice(suffix.length).trimStart();
     const period =
       unit === "tokens"
@@ -139,8 +141,14 @@ function facts(source: string, expandImplied = false): string[] {
     )
       values.push(`${fact}parameters`);
     // Context is always measured in tokens: "1M context" supports "1M токенов".
-    if (expandImplied && !unit && /^-?(?:context|контекст)/iu.test(rest))
+    if (expandImplied && magnitude && !unit && /^-?(?:context|контекст)/iu.test(rest))
       values.push(`${fact}tokens`);
+    // "с 2,52 до 9,48 ток/с": the first figure of a range shares the unit of the second.
+    if (expandImplied && bare && unit && !magnitude) {
+      const between = text.slice(bare.end, match.index).trim();
+      if (/^(?:до|to|[-–—])$/iu.test(between)) values.push(bare.fact + unit + period);
+    }
+    bare = fact === value ? { fact, end: match.index + raw.length } : undefined;
   }
   return values;
 }
