@@ -226,6 +226,9 @@ Return STRICTLY a valid JSON object (and nothing else) with these fields:
   "sourceName": "the human-readable source name (e.g. TechCrunch), or null"
 }
 
+A model name may have no number. Then the distinguishing word is the version:
+"GPT-Ada" is model "GPT", version "Ada".
+
 If the source is not about one specific model launch (a newsletter, a roundup of
 many announcements, a research paper), set "model" and "version" to null.
 

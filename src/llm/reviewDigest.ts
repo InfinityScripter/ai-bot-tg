@@ -40,6 +40,10 @@ and intro (up to 350) from the first kept source. Keep decisive restrictions.
 Make the title useful alone. Add a new detail in the intro. Avoid repeating
 the same claim across title, intro and first item. No commentary.`;
 
+const RETRY = `
+Your previous report was unusable. Return exactly one check per id. Every edit
+must contain the full headline, even when only the note changes.`;
+
 const id = z.number().int().positive();
 // This prompts a source check. Only the exact source passage bound in code is retained.
 const support = z.string().trim().min(1);
@@ -91,10 +95,19 @@ export async function reviewDigest(
     .replaceAll("<", "\\u003c")
     .replaceAll(">", "\\u003e");
   if (user.length + SYSTEM.length > 32000) throw new Error("Выпуск слишком велик для проверки.");
-  const answer = report.parse(JSON.parse((await ask(SYSTEM, user)) ?? "null"));
-  const checks = new Map(answer.checks.map((c) => [c.id, c]));
-  if (checks.size !== entries.length || checks.size !== answer.checks.length)
-    throw new Error("Проверены не все пункты выпуска.");
+  const review = async (system: string) => {
+    const answer = report.parse(JSON.parse((await ask(system, user)) ?? "null"));
+    const checks = new Map(answer.checks.map((c) => [c.id, c]));
+    if (checks.size !== entries.length || checks.size !== answer.checks.length)
+      throw new Error("Проверены не все пункты выпуска.");
+    return { ...answer, checks };
+  };
+  // One edit without a headline cancelled the whole issue of 2026-12-22. Never guess
+  // the missing text (the draft may be what was rejected): ask once more instead.
+  const { checks, title, intro } = await review(SYSTEM).catch((err) => {
+    console.warn(`[editorial] review failed, asking again: ${String(err)}`);
+    return review(SYSTEM + RETRY);
+  });
   let index = 0;
   let kept = 0;
   function apply(section: DigestEntry[]) {
@@ -123,8 +136,8 @@ export async function reviewDigest(
   }
   const { hot, news, materials, cases } = draft.sections;
   const post = DigestPostSchema.parse({
-    title: answer.title,
-    intro: answer.intro,
+    title,
+    intro,
     sections: {
       hot: apply(hot),
       news: apply(news),
