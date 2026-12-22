@@ -70,6 +70,9 @@ describe("evidence for the daily post", () => {
     ["$20M", "$20"],
     ["500 к вечеру", "500K"],
     ["в два раза", "в 4 раза"],
+    ["3,76×", "в 3,67 раза"],
+    ["3,76×", "3,76%"],
+    ["Версия 1.10 с новым API", "Версия 1.1 с новым API"],
     ["500K токенов", "500K запросов"],
     ["5B parameters", "5 млн параметров"],
     ["+12%", "-12%"],
@@ -102,6 +105,9 @@ describe("evidence for the daily post", () => {
     ["на двенадцать минут", "12-минутный стресс-тест"],
     ["за пять секунд", "5-секундная задержка"],
     ["за 30 с до конца", "за 30 секунд до конца"],
+    ["скорость выросла (3,76×)", "в 3,76 раза быстрее"],
+    ["Up to 4.5x faster", "до 4,5 раза быстрее"],
+    ["$2.20 per task", "2,20 $ за задачу"],
   ])("recognises equivalent facts in %s and %s", (source, translated) => {
     expect(sameDigestFacts(source, translated)).toBe(true);
   });
@@ -121,6 +127,35 @@ describe("evidence for the daily post", () => {
     ]) {
       first.title = title;
       expect(() => checkDigestEvidence(summary, source)).toThrow(/0.4billionparameters/);
+    }
+  });
+
+  it("reads a context size as tokens, but no other bare million", () => {
+    const source = structuredClone(items);
+    const summary = { ...post, title: "Контекстное окно 1M токенов" };
+    source[0]!.title = "Opus keeps its price, with 1M context";
+    expect(() => checkDigestEvidence(summary, source)).not.toThrow();
+    for (const title of ["1M users", "2M context", "$1M context", "1 context window"]) {
+      source[0]!.title = title;
+      expect(() => checkDigestEvidence(summary, source)).toThrow(/1milliontokens/);
+    }
+  });
+
+  it("shares the unit of a range with its first figure only", () => {
+    const source = structuredClone(items);
+    const summary = { ...post, title: "Было 2,52 ток/с" };
+    for (const title of ["с 2,52 до 9,48 ток/с", "2.52–9.48 tokens per second"]) {
+      source[0]!.title = title;
+      expect(() => checkDigestEvidence(summary, source)).not.toThrow();
+    }
+    for (const title of [
+      "версия 2,52 и 9,48 ток/с",
+      "с 2,52 до 9,48 мс",
+      "$2,52 до 9,48 ток/с",
+      "2,52 — 9,48 ток/с",
+    ]) {
+      source[0]!.title = title;
+      expect(() => checkDigestEvidence(summary, source)).toThrow(/2.52tokens/);
     }
   });
 
@@ -219,7 +254,12 @@ describe("evidence for the daily post", () => {
       bad.sections.news[0]!.evidence.quoteId = 999;
       vi.mocked(completeChatJson).mockResolvedValue(JSON.stringify(bad));
       await expect(buildDigestPost(candidates, store)).rejects.toThrow();
-      expect(completeChatJson).toHaveBeenCalledTimes(3);
+      expect(completeChatJson).toHaveBeenCalledTimes(4);
+      vi.mocked(completeChatJson)
+        .mockResolvedValueOnce(JSON.stringify(bad))
+        .mockResolvedValueOnce(JSON.stringify(output))
+        .mockResolvedValueOnce(approval(3));
+      await expect(buildDigestPost(candidates, store)).resolves.toEqual(result);
     } finally {
       CONFIG.DIGEST_EDITORIAL = old;
       store.close();
@@ -296,7 +336,7 @@ it("requires a verdict for every story, pins links and validates the corrected c
     const check = (checks: unknown[]) => {
       vi.mocked(completeChatJson)
         .mockResolvedValueOnce(JSON.stringify(draft))
-        .mockResolvedValueOnce(
+        .mockResolvedValue(
           JSON.stringify({ title: post.title, intro: "В примере 64 теста.", checks }),
         );
       return buildDigestPost(candidates, store);
@@ -325,14 +365,16 @@ it("requires a verdict for every story, pins links and validates the corrected c
     await expect(check(other)).rejects.toThrow();
     await expect(check([fixed, ...other, fixed])).rejects.toThrow();
     await expect(check([{ ...fixed, headline: "65 тестов" }, ...other])).rejects.toThrow(/65/);
-    await expect(check([{ id: 1, action: "drop" }, ...other])).rejects.toThrow();
+    vi.mocked(completeChatJson).mockClear();
+    await expect(check([{ id: 1, action: "drop" }, ...other])).rejects.toThrow(/мало материалов/);
+    expect(completeChatJson).toHaveBeenCalledTimes(2);
   } finally {
     CONFIG.DIGEST_EDITORIAL = old;
     store.close();
   }
 });
 
-it("asks once more when an edit verdict comes without a headline", async () => {
+it("asks once more when the review omits a headline or adds an unsupported figure", async () => {
   const store = new CandidateStore(":memory:");
   const old = CONFIG.DIGEST_EDITORIAL;
   try {
@@ -357,6 +399,17 @@ it("asks once more when an edit verdict comes without a headline", async () => {
     const result = await buildDigestPost(candidates, store);
     expect(result.sections.news[0]!.headline).toBe("Сбой пропустили 64 теста");
     expect(completeChatJson).toHaveBeenCalledTimes(3);
+
+    // A figure the source does not have is named in the second request.
+    vi.mocked(completeChatJson)
+      .mockReset()
+      .mockResolvedValueOnce(JSON.stringify(draft))
+      .mockResolvedValueOnce(reply({ headline: "Сбой пропустили 65 тестов" }))
+      .mockResolvedValueOnce(reply({ headline: "Сбой пропустили 64 теста" }));
+    await expect(buildDigestPost(candidates, store)).resolves.toMatchObject({ title: post.title });
+    expect(vi.mocked(completeChatJson).mock.calls[2]![2].system).toContain(
+      "Not in the source: 65.",
+    );
 
     // Still broken: no issue at all, never the headline the review did not approve.
     vi.mocked(completeChatJson)

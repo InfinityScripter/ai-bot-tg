@@ -4,8 +4,9 @@ import type { DigestSources } from "./digestPostPrompt.js";
 import type { DigestPost } from "../schemas/digestPostSchema.js";
 
 // Keep the unit attached to its value. Never infer exchange rates or convert units.
+// A multiplier carries no unit: "3,76×", "3.76x" and "в 3,76 раза" are one fact.
 const UNITS =
-  /^(?:[%$€£₽]|(?:usd|eur|rub|gbp|доллар[а-я]*|руб(?:л[а-я]*)?|евро|процентн[а-я]*\s+пункт[а-я]*|percentage points?|процент[а-я]*|percent|tokens?|токен[а-я]*|requests?|запрос[а-я]*|parameters?|параметр[а-я]*|мс|ms|миллисекунд[а-я]*|milliseconds?|секунд[а-я]*|seconds?|sec|с|s|минут[а-я]*|minutes?|min|час[а-я]*|hours?|[кмгт]б|[kmgt]b|[kmb]|[xх×])(?=$|[^\p{L}]))/iu;
+  /^(?:[%$€£₽]|(?:usd|eur|rub|gbp|доллар[а-я]*|руб(?:л[а-я]*)?|евро|процентн[а-я]*\s+пункт[а-я]*|percentage points?|процент[а-я]*|percent|tokens?|токен[а-я]*|requests?|запрос[а-я]*|parameters?|параметр[а-я]*|мс|ms|миллисекунд[а-я]*|milliseconds?|секунд[а-я]*|seconds?|sec|с|s|минут[а-я]*|minutes?|min|час[а-я]*|hours?|[кмгт]б|[kmgt]b|[kmb])(?=$|[^\p{L}]))/iu;
 const ALIASES: [RegExp, string][] = [
   [/^(usd|доллар)/u, "$"],
   [/^(rub|руб)/u, "₽"],
@@ -24,7 +25,6 @@ const ALIASES: [RegExp, string][] = [
   [/^мб/u, "mb"],
   [/^кб/u, "kb"],
   [/^тб/u, "tb"],
-  [/^[х×]/u, "x"],
 ];
 
 function billingPeriod(tail: string): string {
@@ -66,8 +66,9 @@ function tokenPeriod(tail: string): string {
   return /^[mм]/iu.test(match[1]!) ? "/min" : "/hour";
 }
 
-function facts(source: string, expandModelSizes = false): string[] {
+function facts(source: string, expandImplied = false): string[] {
   const values: string[] = [];
+  let bare: { fact: string; end: number } | undefined;
   const text = source
     .replace(/(\d)к(?!\p{L})/giu, "$1K")
     .replace(
@@ -120,24 +121,30 @@ function facts(source: string, expandModelSizes = false): string[] {
       suffix = "";
     const unit = ALIASES.find(([pattern]) => pattern.test(suffix))?.[1] ?? suffix;
     const sign = /(?:^|[^\p{L}\d])([-+−])[$€£₽]?$/u.exec(left)?.[1]?.replace("−", "-") ?? "";
-    // Preserve dotted versions (1.10 must not become 1.1).
-    const value = raw.includes(".") && !/\s/.test(raw) ? raw : numbersOf(raw).join(".");
+    // Preserve dotted versions (1.10 must not become 1.1), but "$2.20" is "2,20 $".
+    const money = currency || /^[€£₽$]$/u.test(unit);
+    const value = !money && raw.includes(".") && !/\s/.test(raw) ? raw : numbersOf(raw).join(".");
     const tail = rest.slice(suffix.length).trimStart();
-    const period =
-      unit === "tokens"
-        ? tokenPeriod(tail)
-        : currency || /^[€£₽$]$/u.test(unit)
-          ? billingPeriod(tail)
-          : "";
+    const period = unit === "tokens" ? tokenPeriod(tail) : money ? billingPeriod(tail) : "";
     const fact = sign + value + magnitude + (currency ?? "") + unit + period;
     values.push(fact);
     // A bare "B" in a model size can be spelled out as billions of parameters.
     if (
-      expandModelSizes &&
+      expandImplied &&
       /^B(?=\s*(?:$|[(),;:.!?–—]))/u.test(right) &&
       /(?<!\p{L})(?:модель|model)(?: генерации изображений)?(?: на)?$/iu.test(left)
     )
       values.push(`${fact}parameters`);
+    // Context is always measured in tokens: "1M context" supports "1M токенов".
+    if (expandImplied && magnitude && !unit && /^-?(?:context|контекст)/iu.test(rest))
+      values.push(`${fact}tokens`);
+    // "с 2,52 до 9,48 ток/с": the first figure of a range shares the unit of the second.
+    // A spaced dash is punctuation: "Gemini 3 — 50% cheaper" is not a range.
+    if (expandImplied && bare && unit && !magnitude) {
+      const between = text.slice(bare.end, match.index);
+      if (/^(?:\s+(?:до|to)\s+|[-–—])$/iu.test(between)) values.push(bare.fact + unit + period);
+    }
+    bare = fact === value ? { fact, end: match.index + raw.length } : undefined;
   }
   return values;
 }
@@ -146,7 +153,15 @@ export function sameDigestFacts(original: string, rewritten: string): boolean {
   return facts(original).join("|") === facts(rewritten).join("|");
 }
 
-export class DigestEvidenceError extends Error {}
+export class DigestEvidenceError extends Error {
+  constructor(
+    message: string,
+    /** Built from digits and known units only, so it is safe to show to the model. */
+    readonly fact?: string,
+  ) {
+    super(message);
+  }
+}
 
 function verify(text: string, evidence: string[], label: string): void {
   const supported = new Set(evidence.flatMap((source) => facts(source, true)));
@@ -154,6 +169,7 @@ function verify(text: string, evidence: string[], label: string): void {
   if (unknown || /\]\(|<[a-z/!]|https?:\/\/|[\r\n]/i.test(text)) {
     throw new DigestEvidenceError(
       `Проверьте дайджест (${label}): ${unknown ? `нет подтверждения для «${unknown}»` : "разметка в тексте"}.`,
+      unknown,
     );
   }
 }
