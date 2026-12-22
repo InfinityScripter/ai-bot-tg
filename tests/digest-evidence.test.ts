@@ -331,3 +331,42 @@ it("requires a verdict for every story, pins links and validates the corrected c
     store.close();
   }
 });
+
+it("asks once more when an edit verdict comes without a headline", async () => {
+  const store = new CandidateStore(":memory:");
+  const old = CONFIG.DIGEST_EDITORIAL;
+  try {
+    CONFIG.DIGEST_EDITORIAL = "on";
+    const news = [1, 2, 3].map((sourceId) => ({
+      sourceId,
+      headline: "Исходная формулировка",
+      evidence: { kind: "test", quoteId: 2 },
+    }));
+    const draft = { ...post, sections: { hot: [], news, materials: [], cases: [] } };
+    const reply = (edit: object) => {
+      const report = JSON.parse(approval(3));
+      report.checks[0] = { id: 1, action: "edit", support: "64 теста", ...edit };
+      return JSON.stringify(report);
+    };
+    const broken = reply({ note: "Проверили 64 теста." });
+
+    vi.mocked(completeChatJson)
+      .mockResolvedValueOnce(JSON.stringify(draft))
+      .mockResolvedValueOnce(broken)
+      .mockResolvedValueOnce(reply({ headline: "Сбой пропустили 64 теста" }));
+    const result = await buildDigestPost(candidates, store);
+    expect(result.sections.news[0]!.headline).toBe("Сбой пропустили 64 теста");
+    expect(completeChatJson).toHaveBeenCalledTimes(3);
+
+    // Still broken: no issue at all, never the headline the review did not approve.
+    vi.mocked(completeChatJson)
+      .mockReset()
+      .mockResolvedValueOnce(JSON.stringify(draft))
+      .mockResolvedValue(broken);
+    await expect(buildDigestPost(candidates, store)).rejects.toThrow(/headline/);
+    expect(completeChatJson).toHaveBeenCalledTimes(3);
+  } finally {
+    CONFIG.DIGEST_EDITORIAL = old;
+    store.close();
+  }
+});
