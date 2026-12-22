@@ -8,11 +8,11 @@ import type { FeedItem } from "../types.js";
 import type { CandidateStore } from "../store/index.js";
 
 /**
- * The classify reply is a tiny JSON score — cap the output tokens accordingly
- * (both provider paths). A reply truncated by the cap fails open: parse → null
- * → keep, so the cap can never swallow the queue.
+ * The reply is a tiny JSON score, but the cap also covers reasoning: 120 left
+ * gpt-6-luna no room to answer (see CONFIRM_MAX_TOKENS in detectRelease.ts).
+ * A truncated reply fails open: null → keep, so the cap never swallows the queue.
  */
-const CLASSIFY_MAX_TOKENS = 120;
+const CLASSIFY_MAX_TOKENS = 1200;
 
 /** Clamps a parsed score to the valid 0..4 range, or null if not a finite number. */
 function clampScore(value: unknown): number | null {
@@ -53,8 +53,9 @@ export async function classifyRelevance(
       refusalLabel: "оценивать релевантность",
     });
     return parseScore(raw);
-  } catch {
+  } catch (err) {
     // Any network/timeout/provider error → fail open (keep).
+    console.warn(`[relevance] classify failed, keeping the item: ${String(err)}`);
     return null;
   }
 }

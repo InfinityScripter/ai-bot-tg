@@ -241,7 +241,7 @@ describe("classifyRelevance — mock provider", () => {
 });
 
 describe("classifyRelevance — openai-compat wire format", () => {
-  it("sends a 120-token cap and NO temperature, and parses the score", async () => {
+  it("sends a 1200-token cap and NO temperature, and parses the score", async () => {
     vi.stubEnv("REWRITE_PROVIDER", "glm");
     vi.stubEnv("GLM_API_KEY", "test-key");
     vi.resetModules();
@@ -264,10 +264,10 @@ describe("classifyRelevance — openai-compat wire format", () => {
       temperature?: number;
       response_format?: { type: string };
     };
-    // The classify reply is a tiny JSON score: the request carries an explicit
-    // 120-token output cap and no temperature. A truncated reply fails open
+    // The reply is a tiny JSON score, but the cap must also fit reasoning
+    // tokens; no temperature is sent. A truncated reply fails open
     // (parse → null → keep), so the cap can never swallow the queue.
-    expect(sent.max_tokens).toBe(120);
+    expect(sent.max_tokens).toBe(1200);
     expect(sent.temperature).toBeUndefined();
     expect(sent.response_format).toEqual({ type: "json_object" });
 
