@@ -1,8 +1,8 @@
 import { z } from "zod";
 
 import { CONFIG } from "../config.js";
-import { checkDigestEvidence } from "./digestEvidence.js";
 import { DigestPostSchema } from "../schemas/digestPostSchema.js";
+import { checkDigestEvidence, DigestEvidenceError } from "./digestEvidence.js";
 
 import type { DigestSources } from "./digestPostPrompt.js";
 import type { DigestPost, DigestEntry } from "../schemas/digestPostSchema.js";
@@ -42,7 +42,8 @@ the same claim across title, intro and first item. No commentary.`;
 
 const RETRY = `
 Your previous report was unusable. Return exactly one check per id. Every edit
-must contain the full headline, even when only the note changes.`;
+must contain the full headline, even when only the note changes. Copy every figure
+with the unit its source gives it, or leave the figure out.`;
 
 const id = z.number().int().positive();
 // This prompts a source check. Only the exact source passage bound in code is retained.
@@ -95,19 +96,26 @@ export async function reviewDigest(
     .replaceAll("<", "\\u003c")
     .replaceAll(">", "\\u003e");
   if (user.length + SYSTEM.length > 32000) throw new Error("Выпуск слишком велик для проверки.");
-  const review = async (system: string) => {
-    const answer = report.parse(JSON.parse((await ask(system, user)) ?? "null"));
-    const checks = new Map(answer.checks.map((c) => [c.id, c]));
-    if (checks.size !== entries.length || checks.size !== answer.checks.length)
-      throw new Error("Проверены не все пункты выпуска.");
-    return { ...answer, checks };
-  };
-  // One edit without a headline cancelled the whole issue of 2026-12-22. Never guess
-  // the missing text (the draft may be what was rejected): ask once more instead.
-  const { checks, title, intro } = await review(SYSTEM).catch((err) => {
+  const review = async (system: string) =>
+    applyReport(report.parse(JSON.parse((await ask(system, user)) ?? "null")), draft, sources);
+  // One bad verdict or figure cancelled the whole issue of 2026-12-22. Never guess the
+  // right text (the draft may be what was rejected): ask once more, naming the figure.
+  return review(SYSTEM).catch((err) => {
     console.warn(`[editorial] review failed, asking again: ${String(err)}`);
-    return review(SYSTEM + RETRY);
+    const fact = err instanceof DigestEvidenceError && err.fact;
+    return review(SYSTEM + RETRY + (fact ? ` Not in the source: ${fact}.` : ""));
   });
+}
+
+function applyReport(
+  answer: z.infer<typeof report>,
+  draft: DigestPost,
+  sources: DigestSources,
+): DigestPost {
+  const checks = new Map(answer.checks.map((c) => [c.id, c]));
+  const count = Object.values(draft.sections).flat().length;
+  if (checks.size !== count || checks.size !== answer.checks.length)
+    throw new Error("Проверены не все пункты выпуска.");
   let index = 0;
   let kept = 0;
   function apply(section: DigestEntry[]) {
@@ -136,8 +144,8 @@ export async function reviewDigest(
   }
   const { hot, news, materials, cases } = draft.sections;
   const post = DigestPostSchema.parse({
-    title,
-    intro,
+    title: answer.title,
+    intro: answer.intro,
     sections: {
       hot: apply(hot),
       news: apply(news),
