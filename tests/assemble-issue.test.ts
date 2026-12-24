@@ -13,15 +13,22 @@ vi.mock("../src/blog/downloadImage.js", async (importOriginal) => {
   const actual = await importOriginal<typeof import("../src/blog/downloadImage.js")>();
   return { ...actual, downloadImage: (url: string) => downloadImage(url) };
 });
-const tryRenderCover = vi.fn((): Uint8Array | null => new Uint8Array([1, 2, 3]));
-vi.mock("../src/blog/renderCover.js", async (importOriginal) => {
-  const actual = await importOriginal<typeof import("../src/blog/renderCover.js")>();
-  return { ...actual, tryRenderCover: () => tryRenderCover() };
+const tryRenderDigestCover = vi.fn(
+  (_slot: IssueSlot, _count: number): Uint8Array | null => new Uint8Array([1, 2, 3]),
+);
+vi.mock("../src/channelDigest/digestCover.js", async (importOriginal) => {
+  const actual = await importOriginal<typeof import("../src/channelDigest/digestCover.js")>();
+  return {
+    ...actual,
+    tryRenderDigestCover: (slot: IssueSlot, count: number) => tryRenderDigestCover(slot, count),
+  };
 });
 
 const { assembleIssue } = await import("../src/channelDigest/assembleIssue.js");
 const { CandidateStore } = await import("../src/store/index.js");
 import { CandidateKind, ChannelRubric, CandidateState } from "../src/enums.js";
+
+import type { IssueSlot } from "../src/channelDigest/types.js";
 
 const NOW = Date.parse("2026-10-01T08:00:00Z");
 const HOUR = 3_600_000;
@@ -38,7 +45,7 @@ afterEach(() => {
   vi.useRealTimers();
   writeDigestItem.mockReset();
   downloadImage.mockClear();
-  tryRenderCover.mockClear();
+  tryRenderDigestCover.mockClear();
 });
 
 function queue(
@@ -285,12 +292,43 @@ describe("assembleIssue", () => {
     queue("c");
     writeDigestItem.mockImplementation(async () => card("Карточка"));
     downloadImage.mockResolvedValueOnce(null);
-    tryRenderCover.mockReturnValueOnce(null);
+    tryRenderDigestCover.mockReturnValueOnce(null);
 
     const { assembled } = await assembleIssue(store, SLOT, NOW);
 
     expect(assembled!.article.photos).toEqual([]);
     expect(assembled!.article.items).toHaveLength(3);
     expect(assembled!.article.html).not.toContain("tg://photo");
+  });
+
+  it("draws the issue cover for its own slot and the number of cards that made it in", async () => {
+    ["a", "b", "c"].forEach((ch) => queue(ch));
+    writeDigestItem.mockImplementation(async () => card("Карточка"));
+
+    const { assembled } = await assembleIssue(store, SLOT, NOW);
+
+    expect(tryRenderDigestCover).toHaveBeenCalledTimes(1);
+    expect(tryRenderDigestCover).toHaveBeenCalledWith(SLOT, 3);
+    expect(assembled!.article.photos[0]?.id).toBe("cover");
+  });
+
+  it("posts the issue without a cover, with one [digest-cover] line, when its slot has none", async () => {
+    const actual = await vi.importActual<typeof import("../src/channelDigest/digestCover.js")>(
+      "../src/channelDigest/digestCover.js",
+    );
+    tryRenderDigestCover.mockImplementationOnce(actual.tryRenderDigestCover);
+    const warn = vi.spyOn(console, "warn").mockImplementation(() => {});
+    ["a", "b", "c"].forEach((ch) => queue(ch));
+    writeDigestItem.mockImplementation(async () => card("Карточка"));
+
+    const { assembled } = await assembleIssue(store, { ...SLOT, key: "2026-10-01/noon" }, NOW);
+
+    expect(assembled!.article.items).toHaveLength(3);
+    expect(assembled!.article.photos).toEqual([]);
+    expect(assembled!.article.html).not.toContain("tg://photo");
+    expect(
+      warn.mock.calls.filter(([line]) => /^\[digest-cover\] /.test(String(line))),
+    ).toHaveLength(1);
+    warn.mockRestore();
   });
 });

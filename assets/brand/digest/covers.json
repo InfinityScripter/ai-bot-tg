@@ -1,0 +1,79 @@
+{
+  "width": 1280,
+  "height": 720,
+  "line": {
+    "x": 80,
+    "y": 540,
+    "fontSize": 44,
+    "fill": "#fcf2e8",
+    "maxWidth": 600
+  },
+  "slots": {
+    "morning": {
+      "title": "AI за утро",
+      "covers": [
+        {
+          "file": "morning-phone.jpg",
+          "sticker": "phone"
+        },
+        {
+          "file": "morning-curious.jpg",
+          "sticker": "curious"
+        },
+        {
+          "file": "morning-wow.jpg",
+          "sticker": "wow"
+        },
+        {
+          "file": "morning-point_left.jpg",
+          "sticker": "point_left"
+        },
+        {
+          "file": "morning-think.jpg",
+          "sticker": "think"
+        },
+        {
+          "file": "morning-coffee.jpg",
+          "sticker": "coffee"
+        },
+        {
+          "file": "morning-thumbs_up.jpg",
+          "sticker": "thumbs_up"
+        }
+      ]
+    },
+    "evening": {
+      "title": "AI за вечер",
+      "covers": [
+        {
+          "file": "evening-point_left.jpg",
+          "sticker": "point_left"
+        },
+        {
+          "file": "evening-think.jpg",
+          "sticker": "think"
+        },
+        {
+          "file": "evening-coffee.jpg",
+          "sticker": "coffee"
+        },
+        {
+          "file": "evening-thumbs_up.jpg",
+          "sticker": "thumbs_up"
+        },
+        {
+          "file": "evening-phone.jpg",
+          "sticker": "phone"
+        },
+        {
+          "file": "evening-curious.jpg",
+          "sticker": "curious"
+        },
+        {
+          "file": "evening-wow.jpg",
+          "sticker": "wow"
+        }
+      ]
+    }
+  }
+}

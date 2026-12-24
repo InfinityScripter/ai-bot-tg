@@ -1,15 +1,13 @@
-import { newsCount } from "./issueSlot.js";
 import { logMemory } from "../logMemory.js";
-import { ChannelRubric } from "../enums.js";
 import { mapLimited } from "../mapLimited.js";
 import { buildArticle } from "./buildArticle.js";
 import { coverageOf } from "./launchCoverage.js";
 import { writeDigestItem } from "../llm/index.js";
 import { resolveChannels } from "../feeds/index.js";
 import { buildFallbackText } from "./fallbackText.js";
+import { tryRenderDigestCover } from "./digestCover.js";
 import { sourceLinksFromHtml } from "../sourceLinks.js";
 import { downloadImage } from "../blog/downloadImage.js";
-import { coverSpecFor, tryRenderCover } from "../blog/index.js";
 import { pickIssueItems, linkKeysOfCandidate } from "./pickIssueItems.js";
 
 import type { QueuedPost, CandidateStore } from "../store/index.js";
@@ -88,19 +86,7 @@ export async function assembleIssue(
       : buildArticle({
           title: slot.title,
           items,
-          cover: (count) =>
-            tryRenderCover(
-              coverSpecFor(
-                {
-                  rubric: ChannelRubric.Digest,
-                  why: "",
-                  coverTitle: slot.title,
-                  coverFact: newsCount(count),
-                },
-                slot.title,
-                new Date(now),
-              ),
-            ),
+          cover: (count) => tryRenderDigestCover(slot, count),
         });
   if (!article || article.items.length < ISSUE_MIN_ITEMS) {
     const ready = article?.items.length ?? counts.written;
