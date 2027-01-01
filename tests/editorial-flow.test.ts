@@ -19,6 +19,7 @@ const post = {
   title: "Статья",
   intro: "Уникальное вступление",
   sections: { hot: news.slice(0, 1), news: news.slice(1, 3), materials: [], cases: [] },
+  references: { [news[0]!.url]: [{ url: "https://example.org/issue", label: "GitHub" }] },
 };
 let store: CandidateStore;
 const sendMessage = vi.fn().mockResolvedValue({ message_id: 1 });
@@ -56,7 +57,6 @@ beforeEach(() => {
     releases: false,
     channels: false,
   });
-  vi.spyOn(blog, "crossPostToChannel").mockResolvedValue(true);
 });
 afterEach(() => {
   store.close();
@@ -121,6 +121,9 @@ it("verifies the entire body before resolving a lost response and never retries 
   expect(store.digestIssues.open()).toHaveLength(0);
   expect(store.isPublishedUrl(news[0]!.url)).toBe(true);
   expect(publish).toHaveBeenCalledOnce();
+  const queued = store.channelQueue.list().map(({ candidate }) => candidate);
+  expect(queued.map(({ sourceTitle }) => sourceTitle)).toEqual(["b", "c", "a"]);
+  expect(queued[2]?.sourceHtml).toContain('<a href="https://example.org/issue">GitHub</a>');
 });
 it("keeps feedback separate from aggregate metrics and rejects stale votes", async () => {
   const { editorial } = store;

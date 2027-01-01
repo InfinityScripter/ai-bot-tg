@@ -15,7 +15,7 @@ import { pickIssueItems, linkKeysOfCandidate } from "./pickIssueItems.js";
 import type { QueuedPost, CandidateStore } from "../store/index.js";
 import type { IssueItem, IssueSlot, AssembledIssue } from "./types.js";
 
-export const ISSUE_MIN_ITEMS = 3;
+export const ISSUE_MIN_ITEMS = 2;
 const QUEUE_MAX_AGE_MS = 24 * 3_600_000;
 const PHOTOS_PER_ITEM = 4;
 
@@ -59,7 +59,7 @@ async function writeItems(store: CandidateStore, picked: QueuedPost[]): Promise<
  * for the next issue. Nothing is claimed or sent here (claiming is
  * publishIssue's job, right before the send), so a restart while the cards
  * are being written strands nothing. `slot` and `now` are fixed by the caller
- * for the whole run. `assembled` is null when fewer than 3 cards came out; then
+ * for the whole run. `assembled` is null when fewer than 2 cards came out; then
  * `written` counts the cards that fit the article, and telling the owner is
  * the caller's job.
  */

@@ -1,5 +1,5 @@
+import type { SourceLink } from "../types.js";
 import type { PublishOutcome } from "../blog/types.js";
-import type { SourceLink, ChannelDress } from "../types.js";
 import type { MenuAction, ProviderName, CallbackKind } from "../enums.js";
 
 /**
@@ -46,16 +46,14 @@ export type ParsedCallback =
  * `title` is the label shown in the "✅ Опубликовано: …" confirmation; `publish`
  * runs the kind-appropriate POST (/api/post/new for news, /api/changelog/new for
  * release; for channel it is the Telegram channel post itself) and returns the
- * created id. `crossPost` describes how to render the channel announcement once
- * the published id is known (news → /post/{id}, release → /changelog; null for
- * channel); `null`/`undefined` fields degrade gracefully.
+ * created id. `story` is what the next channel issue needs about the live post.
  */
 export interface LoadedExtraction {
   title: string;
   /** `warning` reports a soft failure after the post itself was published. */
   publish: () => Promise<PublishOutcome & { warning?: string }>;
-  /** Channel announcement after a blog publish; null when the publish itself was the channel post. */
-  crossPost: CrossPostContent | null;
+  /** Null when the publish itself was the channel post. */
+  story: BlogStory | null;
 }
 
 /** Result of one claimed blog publish, reused by manual and automatic flows. */
@@ -65,9 +63,18 @@ export interface PublishedCandidate {
   warning?: string;
 }
 
+/** A blog post as the writer of a channel issue needs it. */
+export interface BlogStory {
+  title: string;
+  text: string;
+  coverUrl: string | null;
+  sourceLinks: SourceLink[];
+  linkFor: (publishedId: string) => string;
+}
+
 /**
- * The kind-specific pieces needed to build a channel announcement for a
- * published item. `linkFor(id)` turns the freshly-created id into a public URL
+ * The pieces needed to build a channel announcement for a published item
+ * (backfill only). `linkFor(id)` turns the freshly-created id into a public URL
  * (the id/slug isn't known until publish resolves). `description` and `coverUrl`
  * are optional — the announcement renders without them.
  */
@@ -77,6 +84,4 @@ export interface CrossPostContent {
   coverUrl?: string | null;
   sourceLinks?: SourceLink[];
   linkFor: (publishedId: string) => string;
-  /** Rubric, why line and cover text, fetched only when the post is announced; absent = a plain cover. */
-  dress?: () => Promise<ChannelDress | null>;
 }

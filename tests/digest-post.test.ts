@@ -162,7 +162,7 @@ describe("daily digest announcement", () => {
     vi.unstubAllGlobals();
   });
 
-  it("announces the published section headlines and URLs, leaving out unused queue entries", async () => {
+  it("hands the main stories to the next channel issue and announces nothing itself", async () => {
     vi.resetModules();
     vi.stubEnv("TELEGRAM_CHANNEL_ID", "@materials");
     const { CandidateState } = await import("../src/enums.js");
@@ -199,24 +199,15 @@ describe("daily digest announcement", () => {
       await flow.runDigestPost();
       for (const id of ids.slice(0, 3)) expect(store.get(id)?.state).toBe(CandidateState.Published);
       expect(store.get(ids[3]!)?.state).toBe(CandidateState.Skipped);
-      expect(sendPhoto).toHaveBeenCalledOnce();
-      const [channel, , options] = sendPhoto.mock.calls[0]! as [
-        string,
-        unknown,
-        { caption: string; parse_mode: string },
-      ];
-      expect(channel).toBe("@materials");
-      expect(options.parse_mode).toBe("HTML");
-      expect(options.caption).toContain('<a href="https://ex.com/a">OpenAI выпустила X</a>');
-      expect(options.caption).toContain(
-        '<a href="https://ex.com/b">Docker запустила Sandboxes</a>',
-      );
-      expect(options.caption).toContain('<a href="https://ex.com/c">Разбор TRACE</a>');
-      expect(options.caption).toContain('/post/daily-materials">Читать на сайте →</a>');
-      expect(options.caption).not.toContain("unused");
-      expect(options.caption).not.toContain("Заголовок очереди");
+      expect(sendPhoto).not.toHaveBeenCalled();
+      const queued = store.channelQueue.list().map(({ candidate }) => candidate);
+      expect(queued.map(({ sourceTitle, sourceUrl }) => [sourceTitle, sourceUrl])).toEqual([
+        ["Docker запустила Sandboxes", "https://ex.com/b"],
+        ["OpenAI выпустила X", "https://ex.com/a"],
+      ]);
+      expect(queued[0]?.sourceHtml).toContain('<a href="https://ex.com/b">ex.com</a>');
       await flow.runDigestPost();
-      expect(sendPhoto).toHaveBeenCalledOnce();
+      expect(store.channelQueue.list()).toHaveLength(2);
     } finally {
       store.close();
     }

@@ -8,7 +8,7 @@ A Telegram news bot for the blog `aifirst.us.com`. Once a day (croner) it collec
 items from curated RSS feeds, dedups them in SQLite, and processes each fresh item
 **automatically** — rewrite (active LLM: GLM / DeepSeek / OpenRouter / Claude /
 Gemini, switchable at runtime via `/model`) then publish to the blog over its HTTP
-API, optionally cross-posted to a Telegram channel. Release announcements are
+API; the Telegram channel gets them inside two digest issues a day. Release announcements are
 detected by markers and go through a separate structured extraction into the blog
 changelog. There is also a weekly email digest flow and manual ingest (owner
 sends a URL or text).
@@ -80,7 +80,7 @@ cron / npm run fetch ─► feeds ─► keyword filter (FILTER_*) ─► releva
         divert = clear auto_publish + RAW card in owner DM ─► 🔄 rewrite ─► ✅ publish
   publish:  news → POST {BLOG_API_URL}/api/post/new
             release → post as news, then POST /api/changelog/new (card soft-fails)
-  ─► optional cross-post to TELEGRAM_CHANNEL_ID (soft-fail: never breaks publish)
+  ─► the live post waits in the channel digest queue (the channel carries digests only, plus a retell the owner publishes by hand)
 
 manual URL-or-text ─► always the RAW → 🔄 → ✅ manual flow (never auto)
 
@@ -112,7 +112,7 @@ debate ─► Hope (skeptic) vs avatar (practitioner), in-process: Telegram hide
   one per chat, AVATAR_COOLDOWN_MS between debates ─► codexReply only (no paid fallback);
   avatar turns count against AVATAR_DAILY_CALLS
 
-every channel post (retell, news/release/digest announcement) ─► branded PNG cover
+a retell the owner publishes by hand ─► branded PNG cover
   (src/blog/renderCover.ts) + dress (rubric, "why" line, cover text; fail-soft:
   no dress = plain post, no cover = the old photos)
 ```
@@ -206,7 +206,7 @@ narrows which providers the panel may pick (Telegram `/model` sees all of them).
 - **Comment style**: modules and non-obvious blocks carry dense "why" comments
   explaining constraints and past failure modes. Match that density when editing.
 - **Fail-soft boundaries**: feed fetch failures are isolated per feed; classifier
-  errors keep the item; cross-posting failures never fail a publish; a missing
+  errors keep the item; a failed hand-off to the digest queue never fails a publish; a missing
   control token just disables the panel. Preserve these when touching the
   pipeline.
 

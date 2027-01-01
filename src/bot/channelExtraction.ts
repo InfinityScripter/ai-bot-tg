@@ -72,6 +72,6 @@ export function loadChannelExtraction(
         imageUrls,
         tryRenderCover(coverSpecFor(retell.dress, firstLine)),
       ),
-    crossPost: null,
+    story: null,
   };
 }

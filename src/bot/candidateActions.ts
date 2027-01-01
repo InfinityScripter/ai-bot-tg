@@ -5,6 +5,7 @@ import { assertNewRelease } from "./duplicateRelease.js";
 import { renderReleasePreview } from "./renderRelease.js";
 import { CandidateKind, CandidateState } from "../enums.js";
 import { renderPreview, isModelNotFound } from "./render.js";
+import { queueBlogPost } from "../channelDigest/queueBlogStory.js";
 import { PublishError, publishToBlog, publishRelease } from "../blog/index.js";
 import { isExternalSourceUrl, sourceLinksFromMarkdown } from "../sourceLinks.js";
 import { loadChannelExtraction, assertRetellPublishable } from "./channelExtraction.js";
@@ -12,7 +13,6 @@ import {
   PROVIDERS,
   rewriteToPost,
   extractRelease,
-  dressForChannel,
   hasActiveOverride,
   assertPublishable,
   retellChannelPost,
@@ -22,9 +22,9 @@ import {
 
 import type { CandidateStore } from "../store/index.js";
 import type { FeedItem, Candidate, ReleaseResult } from "../types.js";
-import type { LoadedExtraction, CrossPostContent, PublishedCandidate } from "./types.js";
+import type { BlogStory, LoadedExtraction, PublishedCandidate } from "./types.js";
 
-/** Public site base, no trailing slash — for the channel "Читать" links. */
+/** Public site base, no trailing slash — for the «Читать на сайте» links in the channel. */
 const PUBLIC_BASE = CONFIG.BLOG_PUBLIC_URL.replace(/\/$/, "");
 
 /**
@@ -71,7 +71,7 @@ export function loadExtraction(
   // cover at all and the blog assigns one no other post uses — the bot can't
   // know which images are still free (it doesn't see hand-written posts and its
   // SQLite can be reset), and guessing is what made covers repeat. The stored
-  // cover comes back from publish() and lands on the channel card below.
+  // cover comes back from publish() and lands on the channel story below.
   const sourceImage = store.getFeedItem(candidate).imageUrls[0];
   const cover = candidate.imageUrl || sourceImage || null;
   const sourceLinks = sourceLinksFromMarkdown(rewrite.content);
@@ -81,17 +81,12 @@ export function loadExtraction(
       label: candidate.feedTitle || new URL(candidate.sourceUrl).hostname,
     });
   }
-  const crossPost: CrossPostContent = {
+  const story: BlogStory = {
     title: rewrite.title,
-    description: rewrite.description,
+    text: `${rewrite.description}\n\n${rewrite.content}`,
     coverUrl: cover,
     sourceLinks,
     linkFor: (postId) => `${PUBLIC_BASE}/post/${postId}`,
-    dress: () =>
-      dressForChannel(
-        { title: rewrite.title, text: `${rewrite.description}\n\n${rewrite.content}` },
-        store,
-      ),
   };
   return {
     title: rewrite.title,
@@ -100,7 +95,7 @@ export function loadExtraction(
       if (!bundle) return outcome;
       return { ...outcome, warning: await publishReleaseCard(bundle.release, candidate.dedupKey) };
     },
-    crossPost,
+    story,
   };
 }
 
@@ -173,20 +168,19 @@ export async function runClaimedExtraction(
 export class MissingExtractionError extends Error {}
 
 /**
- * Puts the cover the blog stored on the channel card. Blog-assigned covers can
- * be site-relative ("/assets/images/cover/cover-7.webp"); Telegram needs an
- * absolute URL (isUsableImageUrl rejects relative ones and the card silently
- * degrades to text), so those are resolved against the blog host.
+ * Puts the cover the blog stored on the story for the channel issue. Blog-assigned
+ * covers can be site-relative ("/assets/images/cover/cover-7.webp") and cannot be
+ * downloaded as they are, so those are resolved against the blog host.
  */
 function withPublishedCover(
   extracted: LoadedExtraction,
   coverUrl?: string | null,
 ): LoadedExtraction {
-  if (!coverUrl || !extracted.crossPost) return extracted;
+  if (!coverUrl || !extracted.story) return extracted;
   const absolute = coverUrl.startsWith("/")
     ? `${CONFIG.BLOG_API_URL.replace(/\/$/, "")}${coverUrl}`
     : coverUrl;
-  return { ...extracted, crossPost: { ...extracted.crossPost, coverUrl: absolute } };
+  return { ...extracted, story: { ...extracted.story, coverUrl: absolute } };
 }
 
 /** Publishes a previously claimed candidate and preserves duplicate-safety states. */
@@ -206,7 +200,11 @@ export async function publishClaimedCandidate(
     store.setPublished(candidate.id, postId);
     // The blog is the authority on the cover (it assigns one for imageless
     // items), so the channel card follows it instead of the pre-publish guess.
-    return { extracted: withPublishedCover(extracted, coverUrl), postId, warning };
+    const published = withPublishedCover(extracted, coverUrl);
+    // Before any Telegram call: a restart while the owner's card is being edited
+    // must not lose the story, and a published row is never recovered.
+    queueBlogPost(store, current, published, postId);
+    return { extracted: published, postId, warning };
   } catch (err) {
     const message = err instanceof Error ? err.message : String(err);
     const maybePosted = err instanceof PublishError && err.maybePosted;

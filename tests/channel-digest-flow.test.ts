@@ -319,17 +319,17 @@ describe("channel digest flow", () => {
     store.close();
   });
 
-  it("tells the owner once when fewer than 3 posts could be written", async () => {
+  it("tells the owner once when too few posts could be written", async () => {
     const rich = telegram();
     const store = new CandidateStore(":memory:");
-    assembleIssue.mockResolvedValue({ assembled: null, picked: 4, written: 2 });
+    assembleIssue.mockResolvedValue({ assembled: null, picked: 4, written: 1 });
     const { runChannelIssue, sent } = makeBot(store);
 
     await runChannelIssue(NOW);
 
     expect(sent).toHaveLength(1);
     expect(sent[0]!.text).toContain("не собран");
-    expect(sent[0]!.text).toContain("2 из 4");
+    expect(sent[0]!.text).toContain("1 из 4, нужно не меньше 2");
     expect(rich).toEqual([]);
     expect(flags).not.toHaveBeenCalled();
     store.close();

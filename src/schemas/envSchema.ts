@@ -26,8 +26,8 @@ export const EnvSchema = z
     ANTHROPIC_API_KEY: z.string().optional(),
     BLOG_API_URL: z.string().url("BLOG_API_URL must be a URL"),
     /**
-     * Public site (frontend) base URL, used to build the "Читать" link when
-     * cross-posting a published post/release to the Telegram channel. OPTIONAL:
+     * Public site (frontend) base URL, used to build the "Читать на сайте" link
+     * of a blog story in the Telegram channel digest. OPTIONAL:
      * defaults to the well-known prod site so an existing deploy keeps working;
      * override for staging/local. Distinct from BLOG_API_URL (the backend API).
      */
@@ -36,10 +36,9 @@ export const EnvSchema = z
       .url("BLOG_PUBLIC_URL must be a URL")
       .default("https://aifirst.us.com"),
     /**
-     * Target channel/chat for auto cross-posting a post on publish (a @username
-     * or a numeric -100… id). OPTIONAL: when unset, cross-posting is DISABLED and
-     * the bot publishes to the blog exactly as before — so deploying this code
-     * without the var added never changes behavior. The bot must be an admin of
+     * Target channel/chat for the digest issues (a @username or a numeric
+     * -100… id). OPTIONAL: when unset, nothing is sent to a channel and the bot
+     * only publishes to the blog. The bot must be an admin of
      * the channel with post permission for the send to succeed.
      */
     TELEGRAM_CHANNEL_ID: z.string().min(1).optional(),

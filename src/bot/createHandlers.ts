@@ -7,7 +7,6 @@ import { renderRewriting } from "./render.js";
 import { parseCallback } from "./modelPick.js";
 import { handleModelCallback } from "./modelMenu.js";
 import { ackSilently, logEditError } from "./edit.js";
-import { crossPostPublished } from "../blog/index.js";
 import { CandidateKind, CandidateState } from "../enums.js";
 import { rawKeyboard, previewKeyboard } from "./keyboards.js";
 import {
@@ -95,17 +94,13 @@ export function createHandlers(store: CandidateStore, bot: Bot) {
       await ctx.editMessageReplyMarkup().catch(logEditError("publish clear markup"));
 
       try {
-        const { extracted, postId, warning } = await publishClaimedCandidate(store, candidate);
+        const { extracted, warning } = await publishClaimedCandidate(store, candidate);
         const note = warning ? `\n⚠️ ${escapeMarkdown(warning)}` : "";
         await ctx
           .editMessageText(`✅ Опубликовано: *${escapeMarkdown(extracted.title)}*${note}`, {
             parse_mode: "Markdown",
           })
           .catch(logEditError("publish success text"));
-        // Distribution: announce the live post in the channel. Runs AFTER the
-        // post is confirmed live and is fully isolated — a channel-send failure
-        // is surfaced as a soft DM warning and never fails the publish.
-        await crossPostPublished(bot.api, ctx, extracted, postId);
       } catch (err) {
         const message = err instanceof Error ? err.message : String(err);
         const state = store.get(id)?.state;

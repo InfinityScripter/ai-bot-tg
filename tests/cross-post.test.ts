@@ -2,7 +2,6 @@ import type { Api } from "grammy";
 
 import { it, vi, expect, describe, afterEach, beforeEach } from "vitest";
 
-import { ChannelRubric } from "../src/enums.js";
 import { buildCrossPostCaption } from "../src/blog/crossPost.js";
 import { hrefsOf, visibleText, sanitizeTelegramHtml } from "../src/feeds/telegramHtml.js";
 
@@ -14,13 +13,6 @@ const NEWS: CrossPostContent = {
   coverUrl: "https://cdn.example.com/cover.jpg",
   linkFor: (id) => `https://aifirst.us.com/post/${id}`,
 };
-const DRESS = {
-  rubric: ChannelRubric.Model,
-  why: "Обнови SDK до 2_0",
-  coverTitle: "Вышел GPT-5",
-  coverFact: "",
-};
-
 describe("buildCrossPostCaption", () => {
   it("renders the title, description, at most three unique external materials and a Читать link", () => {
     const caption = buildCrossPostCaption(
@@ -79,23 +71,6 @@ describe("buildCrossPostCaption", () => {
     expect(hrefsOf(caption)).toEqual(["https://aifirst.us.com/post/1"]);
   });
 
-  it("puts the why line and the rubric hashtag between the description and the link", () => {
-    const caption = buildCrossPostCaption(NEWS, "https://aifirst.us.com/post/42", DRESS);
-    expect(caption.split("\n\n")).toEqual([
-      "<b>GPT-5 вышел</b>",
-      "Короткое описание поста для канала.",
-      "💡 <b>Зачем тебе это:</b> Обнови SDK до 2_0",
-      "#модель",
-      '<a href="https://aifirst.us.com/post/42">Читать на сайте →</a>',
-    ]);
-  });
-
-  it("keeps the hashtag and leaves out an empty why line", () => {
-    const caption = buildCrossPostCaption(NEWS, "https://x/y", { ...DRESS, why: "" });
-    expect(caption).not.toContain("Зачем");
-    expect(caption).toContain("#модель");
-  });
-
   it("caps the caption under Telegram's photo-caption limit", () => {
     const long = "słowo ".repeat(500);
     const caption = buildCrossPostCaption({ ...NEWS, description: long }, "https://x/y");
@@ -135,7 +110,6 @@ describe("buildCrossPostCaption", () => {
     const caption = buildCrossPostCaption(
       { ...NEWS, title: '😀<&" '.repeat(200), description: '😀<&" '.repeat(400), sourceLinks },
       blogUrl,
-      { ...DRESS, why: '😀<&" '.repeat(200) },
     );
     expect(visibleText(caption).length).toBeLessThanOrEqual(1000);
     expect(sanitizeTelegramHtml(caption)).toBe(caption);
@@ -192,49 +166,10 @@ describe("crossPostToChannel", () => {
     expect(sendMessage).not.toHaveBeenCalled();
   });
 
-  it("dresses the caption, then starts the Telegram timeout", async () => {
-    vi.stubEnv("TELEGRAM_CHANNEL_ID", "@sh0ny");
-    const order: string[] = [];
-    const dress = vi.fn(async () => {
-      order.push("dress");
-      return DRESS;
-    });
-    const signal = vi.fn(() => {
-      order.push("signal");
-      return AbortSignal.timeout(5000) as unknown as Parameters<Api["sendMessage"]>[3];
-    });
-    const { crossPostToChannel } = await import("../src/blog/crossPost.js");
-    await crossPostToChannel(api, { ...NEWS, dress }, "42", signal);
-    expect(order).toEqual(["dress", "signal"]);
-    const [, , options, passedSignal] = sendPhoto.mock.calls[0]!;
-    expect((options as { caption: string }).caption).toContain("#модель");
-    expect(passedSignal).toBeInstanceOf(AbortSignal);
-  });
-
-  it.each([400, 503, null])(
-    "guards a model photo against an ambiguous failure (%s)",
-    async (code) => {
-      vi.stubEnv("TELEGRAM_CHANNEL_ID", "@materials");
-      const { crossPostToChannel } = await import("../src/blog/crossPost.js");
-      const reserve = vi.fn();
-      const failure = Object.assign(new Error("delivery"), { error_code: code });
-      sendPhoto.mockRejectedValueOnce(failure);
-      const sent = crossPostToChannel(api, NEWS, "42", undefined, reserve);
-      if (code === 400) await expect(sent).resolves.toBe(true);
-      else await expect(sent).rejects.toBe(failure);
-      expect(reserve).toHaveBeenCalledTimes(1);
-      expect(sendPhoto).toHaveBeenCalledTimes(1);
-      expect(sendMessage).toHaveBeenCalledTimes(code === 400 ? 1 : 0);
-    },
-  );
-
   it("falls back to text when Telegram rejects the cover — never drops the post", async () => {
     vi.stubEnv("TELEGRAM_CHANNEL_ID", "@sh0ny");
     const warn = vi.spyOn(console, "warn").mockImplementation(() => {});
     sendPhoto.mockRejectedValueOnce(new Error("400: Bad Request: IMAGE_PROCESS_FAILED"));
-    const signal = vi.fn(
-      () => AbortSignal.timeout(5000) as unknown as Parameters<Api["sendMessage"]>[3],
-    );
     const { crossPostToChannel } = await import("../src/blog/crossPost.js");
     const sourceUrl = `https://docs.example.com/guide?query=${"x".repeat(1200)}&v=2`;
     const sent = await crossPostToChannel(
@@ -244,12 +179,10 @@ describe("crossPostToChannel", () => {
         sourceLinks: [{ url: sourceUrl, label: "API & SDK" }],
       },
       "5",
-      signal,
     );
     expect(sent).toBe(true);
     expect(sendPhoto).toHaveBeenCalledOnce();
     expect(sendMessage).toHaveBeenCalledOnce();
-    expect(signal).toHaveBeenCalledTimes(2);
     const photoOptions = sendPhoto.mock.calls[0]![2] as { caption: string; parse_mode: string };
     const [, text, textOptions] = sendMessage.mock.calls[0]!;
     expect(text).toBe(photoOptions.caption);

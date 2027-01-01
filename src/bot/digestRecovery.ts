@@ -4,6 +4,7 @@ import { CONFIG } from "../config.js";
 import { isOwnerDm } from "./isOwnerDm.js";
 import { ackSilently, logEditError } from "./edit.js";
 import { toDigestRewrite } from "../llm/renderDigestPost.js";
+import { queueDigestStories } from "../channelDigest/queueBlogStory.js";
 
 import type { CandidateStore } from "../store/index.js";
 
@@ -70,6 +71,7 @@ export async function resolveIssue(ctx: Context, store: CandidateStore): Promise
     return;
   }
   const done = store.digestIssues.confirm(issue.id, postId);
+  if (done) queueDigestStories(store, issue.post);
   await ctx.reply(
     done ? "Публикация подтверждена без повторной отправки." : "Выпуск уже обработан.",
   );

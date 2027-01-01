@@ -198,7 +198,7 @@ describe("assembleIssue", () => {
     expect(store.get(c!)!.state).toBe(CandidateState.Skipped);
   });
 
-  it("builds nothing when fewer than 3 cards come out, leaves the posts queued", async () => {
+  it("builds nothing when fewer than 2 cards come out, leaves the posts queued", async () => {
     const ids = ["a", "b", "c"].map((ch) => queue(ch));
     writeDigestItem
       .mockResolvedValueOnce(card("Первая"))
