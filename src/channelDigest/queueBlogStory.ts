@@ -1,5 +1,6 @@
 import { CandidateKind } from "../enums.js";
 import { escapeHtml } from "../feeds/index.js";
+import { candidateReleaseKey } from "../store/candidateQueries.js";
 
 import type { LoadedExtraction } from "../bot/types.js";
 import type { CandidateStore } from "../store/index.js";
@@ -8,6 +9,8 @@ import type { FeedItem, Candidate, SourceLink } from "../types.js";
 
 /** dedup_key prefix of blog stories, so they can be told from channel posts ("tg:"). */
 export const BLOG_STORY_PREFIX = "blog:";
+/** A release also carries the identity from its card: the source's title may not name the model. */
+const BLOG_RELEASE_PREFIX = "blog-release:";
 /** Above any views ÷ median: a release or a limit reset opens the issue. */
 export const BLOG_POST_SCORE = 100;
 /** A line of the daily summary ranks like a channel post that did twice its usual views. */
@@ -15,6 +18,13 @@ const SUMMARY_SCORE = 2;
 
 const linksHtml = (links: SourceLink[]) =>
   links.map(({ url, label }) => `<a href="${escapeHtml(url)}">${escapeHtml(label)}</a>`).join("\n");
+
+/** The release identity of a queued blog story; null for every other queued post. */
+export function blogReleaseKey({ dedupKey }: Candidate): string | null {
+  if (!dedupKey.startsWith(BLOG_RELEASE_PREFIX)) return null;
+  const [, ...key] = dedupKey.slice(BLOG_RELEASE_PREFIX.length).split(":");
+  return key.join(":");
+}
 
 /** The post is already live by now, so a failed hand-off is logged and never fails the publish. */
 function addStory(
@@ -28,7 +38,7 @@ function addStory(
     store.channelQueue.add(
       {
         ...story,
-        dedupKey: `${BLOG_STORY_PREFIX}${key}`,
+        dedupKey: key,
         html: `${escapeHtml(story.snippet)}\n\n${linksHtml(links)}`,
         imageUrls: story.imageUrl ? [story.imageUrl] : [],
         publishedAt: Date.now(),
@@ -37,7 +47,7 @@ function addStory(
       score,
     );
   } catch (err) {
-    console.error(`[channel-digest] blog story ${key} was not queued:`, err);
+    console.error(`[channel-digest] ${key} was not queued:`, err);
   }
 }
 
@@ -53,6 +63,7 @@ export function queueBlogPost(
   postId: string,
 ): void {
   if (!story) return;
+  const release = candidate.kind === CandidateKind.Release ? candidateReleaseKey(candidate) : null;
   addStory(
     store,
     {
@@ -62,14 +73,17 @@ export function queueBlogPost(
       feedTitle: candidate.feedTitle ?? "",
       imageUrl: story.coverUrl,
     },
-    postId,
+    release ? `${BLOG_RELEASE_PREFIX}${postId}:${release}` : `${BLOG_STORY_PREFIX}${postId}`,
     [{ url: story.linkFor(postId), label: "Читать на сайте" }, ...story.sourceLinks],
     BLOG_POST_SCORE,
   );
 }
 
 /** The main stories of the daily blog summary; its long reads and discussions stay on the site. */
-export function queueDigestStories(store: CandidateStore, { sections }: DigestPost): void {
+export function queueDigestStories(
+  store: CandidateStore,
+  { sections, references }: DigestPost,
+): void {
   for (const { url, headline, note } of [...sections.news, ...sections.hot]) {
     const { hostname } = new URL(url);
     addStory(
@@ -81,8 +95,8 @@ export function queueDigestStories(store: CandidateStore, { sections }: DigestPo
         feedTitle: hostname,
         imageUrl: null,
       },
-      url,
-      [{ url, label: hostname }],
+      `${BLOG_STORY_PREFIX}${url}`,
+      [{ url, label: hostname }, ...(references?.[url] ?? [])],
       SUMMARY_SCORE,
     );
   }

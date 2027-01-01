@@ -1,6 +1,6 @@
 import { CandidateKind } from "../enums.js";
-import { BLOG_STORY_PREFIX } from "./queueBlogStory.js";
 import { LINK_MEMORY_DAYS } from "../server/selectChannelPost.js";
+import { blogReleaseKey, BLOG_STORY_PREFIX } from "./queueBlogStory.js";
 import { headlineReleaseKey, isIndependentUpdate } from "../llm/releaseIdentity.js";
 import { announcementKey, candidateReleaseKey } from "../store/candidateQueries.js";
 
@@ -14,6 +14,8 @@ const PREFIX = "tg-launch:";
  * except in our own article, which always describes its sources' tests.
  */
 export function channelLaunchKey(candidate: Candidate): string | null {
+  const release = blogReleaseKey(candidate);
+  if (release) return PREFIX + release;
   const title = candidate.sourceTitle ?? "";
   let key: string | null;
   if (candidate.kind === CandidateKind.Release) {
@@ -43,8 +45,7 @@ export type LaunchCoverage = "clear" | "seen" | "pending";
 
 export function coverageOf(store: CandidateStore, keys: string[]): LaunchCoverage {
   if (keys.some((key) => store.isSeenSince(key, LINK_MEMORY_DAYS))) return "seen";
-  const launches = keys.filter((key) => key.startsWith(PREFIX));
-  return launches.length && store.channelQueue.hasPendingKey(launches) ? "pending" : "clear";
+  return keys.length && store.channelQueue.hasPendingKey(keys) ? "pending" : "clear";
 }
 
 const deliveries = new WeakMap<CandidateStore, Promise<unknown>>();

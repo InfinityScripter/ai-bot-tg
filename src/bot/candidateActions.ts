@@ -5,6 +5,7 @@ import { assertNewRelease } from "./duplicateRelease.js";
 import { renderReleasePreview } from "./renderRelease.js";
 import { CandidateKind, CandidateState } from "../enums.js";
 import { renderPreview, isModelNotFound } from "./render.js";
+import { queueBlogPost } from "../channelDigest/queueBlogStory.js";
 import { PublishError, publishToBlog, publishRelease } from "../blog/index.js";
 import { isExternalSourceUrl, sourceLinksFromMarkdown } from "../sourceLinks.js";
 import { loadChannelExtraction, assertRetellPublishable } from "./channelExtraction.js";
@@ -199,7 +200,11 @@ export async function publishClaimedCandidate(
     store.setPublished(candidate.id, postId);
     // The blog is the authority on the cover (it assigns one for imageless
     // items), so the channel card follows it instead of the pre-publish guess.
-    return { extracted: withPublishedCover(extracted, coverUrl), postId, warning };
+    const published = withPublishedCover(extracted, coverUrl);
+    // Before any Telegram call: a restart while the owner's card is being edited
+    // must not lose the story, and a published row is never recovered.
+    queueBlogPost(store, current, published, postId);
+    return { extracted: published, postId, warning };
   } catch (err) {
     const message = err instanceof Error ? err.message : String(err);
     const maybePosted = err instanceof PublishError && err.maybePosted;

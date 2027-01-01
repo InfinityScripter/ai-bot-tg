@@ -86,8 +86,8 @@ export function createDigestPostFlow(bot: Bot, store: CandidateStore) {
       if (issue) await showAttempt(bot, issue);
       return;
     }
-    await notify(`✅ Дайджест опубликован: ${post.title}`);
     queueDigestStories(store, post);
+    await notify(`✅ Дайджест опубликован: ${post.title}`);
   }
 
   async function sendPreview(post: DigestPost, ids: number[], day: string): Promise<void> {

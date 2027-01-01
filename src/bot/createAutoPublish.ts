@@ -5,7 +5,6 @@ import { logEditError } from "./edit.js";
 import { ReleaseToNewsError } from "./duplicateRelease.js";
 import { CandidateKind, CandidateState } from "../enums.js";
 import { rawKeyboard, previewKeyboard } from "./keyboards.js";
-import { queueBlogPost } from "../channelDigest/queueBlogStory.js";
 import { processClaimedCandidateAutomatically } from "./candidateActions.js";
 
 import type { Candidate } from "../types.js";
@@ -107,14 +106,10 @@ export function createAutoPublish(store: CandidateStore, bot: Bot) {
     if (!store.claimForRewriting(candidate.id)) throw new Error("Кандидат уже обрабатывается.");
     const progress = sendProgress(candidate);
     try {
-      const { extracted, postId, warning } = await processClaimedCandidateAutomatically(
-        store,
-        candidate,
-      );
+      const { extracted, warning } = await processClaimedCandidateAutomatically(store, candidate);
       await progress;
       const note = warning ? `\n⚠️ ${warning}` : "";
       await editCard(candidate, `✅ Автоопубликовано: ${extracted.title}${note}`);
-      queueBlogPost(store, candidate, extracted, postId);
     } catch (err) {
       await progress;
       if (err instanceof ReleaseToNewsError) {

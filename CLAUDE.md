@@ -80,7 +80,7 @@ cron / npm run fetch ─► feeds ─► keyword filter (FILTER_*) ─► releva
         divert = clear auto_publish + RAW card in owner DM ─► 🔄 rewrite ─► ✅ publish
   publish:  news → POST {BLOG_API_URL}/api/post/new
             release → post as news, then POST /api/changelog/new (card soft-fails)
-  ─► the live post waits in the channel digest queue (the channel carries digests only)
+  ─► the live post waits in the channel digest queue (the channel carries digests only, plus a retell the owner publishes by hand)
 
 manual URL-or-text ─► always the RAW → 🔄 → ✅ manual flow (never auto)
 

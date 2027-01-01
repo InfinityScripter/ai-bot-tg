@@ -2,9 +2,12 @@ import { it, expect, describe, afterEach, beforeEach } from "vitest";
 
 import { CandidateKind } from "../src/enums.js";
 import { CandidateStore } from "../src/store/index.js";
-import { pickIssueItems } from "../src/channelDigest/pickIssueItems.js";
-import { BLOG_POST_SCORE } from "../src/channelDigest/queueBlogStory.js";
+import { loadExtraction } from "../src/bot/candidateActions.js";
+import { coverageOf } from "../src/channelDigest/launchCoverage.js";
+import { queueBlogPost, BLOG_POST_SCORE } from "../src/channelDigest/queueBlogStory.js";
+import { pickIssueItems, linkKeysOfCandidate } from "../src/channelDigest/pickIssueItems.js";
 
+import type { QueuedPost } from "../src/store/index.js";
 import type { SourceChannel } from "../src/feeds/index.js";
 
 const CHANNELS: SourceChannel[] = [
@@ -77,6 +80,55 @@ describe("pickIssueItems", () => {
       BLOG_POST_SCORE,
     );
     expect(picked()).toEqual(["blog:post-1", "tg:pri/1"]);
+  });
+
+  it("knows a blog release by its card when the source's title announces no model", () => {
+    const id = store.insertCollected({
+      dedupKey: "techcrunch",
+      url: "https://techcrunch.com/sol",
+      title: "dots, GPT-6.1 Sol и тариф $500",
+      snippet: "Текст",
+      feedTitle: "TechCrunch",
+      imageUrl: null,
+      imageUrls: [],
+      publishedAt: Date.now(),
+      kind: CandidateKind.Release,
+    })!;
+    store.attachRelease(id, {
+      post: {
+        title: "GPT-6.1 Sol",
+        description: "Описание",
+        content: "Текст",
+        tags: [],
+        metaTitle: "GPT-6.1 Sol",
+        metaDescription: "Описание",
+      },
+      release: {
+        vendor: "OpenAI",
+        model: "GPT",
+        version: "6.1 Sol",
+        releasedAt: "2026-09-29",
+        sourceUrl: "https://openai.com/sol",
+        contextTokens: null,
+        priceIn: null,
+        priceOut: null,
+        changes: ["Дешевле"],
+        sourceName: null,
+      },
+    });
+    const release = store.get(id)!;
+    queueBlogPost(store, release, loadExtraction(store, release)!, "post-1");
+    queue("Pri", 1, 5, "Пересказ анонса", "OpenAI выпустила GPT-6.1 Sol");
+    expect(picked()).toEqual(["blog-release:post-1:openai|gpt 6.1 sol"]);
+  });
+
+  it("holds a story whose link is in an issue with a lost Telegram response", () => {
+    queue("Pri", 1, 5, '<a href="https://example.org/issue">Issue</a>');
+    const [{ candidate }] = store.channelQueue.list() as [QueuedPost];
+    const keys = linkKeysOfCandidate(candidate);
+    store.channelQueue.reserve("2027-01-01/morning", [candidate.id], [], [keys]);
+    queue("reg", 1, 5, '<a href="https://example.org/issue">Issue</a>');
+    expect(picked((key) => coverageOf(store, [key]) !== "clear")).toEqual([]);
   });
 
   it("takes at most two posts from one channel", () => {
