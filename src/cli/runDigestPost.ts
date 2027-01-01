@@ -16,7 +16,7 @@ import { CandidateStore } from "../store/index.js";
 async function main() {
   const store = new CandidateStore();
   const { bot, runDigestPost } = createBot(store, async () => {});
-  // No bot.start() — bot.api is still used for owner DMs and the cross-post.
+  // No bot.start() — bot.api is still used for owner DMs.
   void bot;
 
   await runDigestPost(true);

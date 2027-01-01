@@ -1,11 +1,10 @@
 import type Database from "better-sqlite3";
 
 import { mapRow } from "./candidateSchema.js";
-import { isSeenSince } from "./candidateQueries.js";
 import { ChannelRecovery } from "./channelRecovery.js";
+import { insertCollected } from "./candidateMutations.js";
 import { CandidateKind, CandidateState } from "../enums.js";
 import { getRawSetting, setRawSetting } from "./storeSettings.js";
-import { markSeenKeys, insertCollected } from "./candidateMutations.js";
 
 import type { FeedItem } from "../types.js";
 import type { QueuedPost, CandidateRow } from "./types.js";
@@ -17,7 +16,7 @@ const placeholders = (values: (string | number)[]) => values.map(() => "?").join
 
 /**
  * The channel digest queue: kind='channel' rows in 'digest_queued', filled by
- * the hourly sweep and drained by the twice-daily issue. Every statement
+ * the hourly sweep and by every blog publish, drained by the twice-daily issue. Every statement
  * filters on kind, so the RSS digest's rows in the same state are never
  * touched (and the RSS digest filters channel rows out on its side).
  */
@@ -125,23 +124,8 @@ export class ChannelQueue {
       .run(CandidateState.DigestQueued, CandidateState.Publishing, ...ids);
   }
 
-  /** A lost Telegram response must not reopen an announcement after a restart. */
-  beginAnnouncement(key: string): void {
-    markSeenKeys(this.db, [`sending:${key}`]);
-  }
-
-  settleAnnouncement(key: string, delivered: boolean): void {
-    this.db
-      .transaction(() => {
-        if (delivered) markSeenKeys(this.db, [key]);
-        this.db.prepare("DELETE FROM seen_keys WHERE dedup_key=?").run(`sending:${key}`);
-      })
-      .immediate();
-  }
-
-  /** An unresolved issue keeps its reservation. Cross-posts use the channel memory window. */
-  hasPendingKey(keys: string[], days: number): boolean {
-    if (keys.some((key) => isSeenSince(this.db, `sending:${key}`, days))) return true;
+  /** An unresolved issue keeps its reservation. */
+  hasPendingKey(keys: string[]): boolean {
     return (
       this.db
         .prepare(

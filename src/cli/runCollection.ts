@@ -10,7 +10,7 @@ import { runCollection, createProcessCandidate } from "../server/index.js";
 async function main() {
   const store = new CandidateStore();
   const { bot, autoPublishCandidate, sendRawCard } = createBot(store, async () => {});
-  // No bot.start() — bot.api is still used for progress cards and cross-posts.
+  // No bot.start() — bot.api is still used for progress cards.
   void bot;
 
   const processCandidate = await createProcessCandidate(store, {

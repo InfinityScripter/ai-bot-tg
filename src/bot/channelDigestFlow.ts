@@ -14,6 +14,7 @@ import {
   publishIssue,
   assembleIssue,
   deliverArticle,
+  ISSUE_MIN_ITEMS,
 } from "../channelDigest/index.js";
 
 import type { CandidateStore } from "../store/index.js";
@@ -98,7 +99,7 @@ export function createChannelDigestFlow(bot: Bot, store: CandidateStore) {
       }
       recordIssue(slot.key, { ok: true, outcome: `мало новостей: ${written} из ${picked}` });
       await notify(
-        `⚠️ Выпуск «${slot.title}» не собран: готово ${written} из ${picked}, нужно не меньше 3. Новости остались в очереди.`,
+        `⚠️ Выпуск «${slot.title}» не собран: готово ${written} из ${picked}, нужно не меньше ${ISSUE_MIN_ITEMS}. Новости остались в очереди.`,
       );
       return;
     }

@@ -5,24 +5,19 @@ import { randomUUID } from "node:crypto";
 
 import { CONFIG } from "../config.js";
 import { isOwnerDm } from "./isOwnerDm.js";
-import { ChannelRubric } from "../enums.js";
 import { DIGEST_POST_CALLBACK } from "../consts.js";
 import { selectBatch } from "./editorialSelection.js";
 import { ackSilently, logEditError } from "./edit.js";
 import { truncate, escapeMarkdown } from "../utils.js";
 import { buildDigestPost } from "../llm/buildDigestPost.js";
 import { showAttempt, releaseIssue } from "./digestRecovery.js";
+import { queueDigestStories } from "../channelDigest/queueBlogStory.js";
+import { PublishError, publishToBlog, fetchAutoPublishFlags } from "../blog/index.js";
 import {
   toDigestRewrite,
   digestSummaryLine,
   renderDigestMarkdown,
 } from "../llm/renderDigestPost.js";
-import {
-  PublishError,
-  publishToBlog,
-  crossPostToChannel,
-  fetchAutoPublishFlags,
-} from "../blog/index.js";
 
 import type { CandidateStore } from "../store/index.js";
 import type { DigestPost } from "../schemas/digestPostSchema.js";
@@ -91,36 +86,8 @@ export function createDigestPostFlow(bot: Bot, store: CandidateStore) {
       if (issue) await showAttempt(bot, issue);
       return;
     }
-    const { postId, coverUrl } = outcome;
     await notify(`✅ Дайджест опубликован: ${post.title}`);
-    try {
-      // The blog may assign a site-relative cover; Telegram needs absolute.
-      const cover = coverUrl?.startsWith("/")
-        ? `${CONFIG.BLOG_API_URL.replace(/\/$/, "")}${coverUrl}`
-        : coverUrl;
-      await crossPostToChannel(
-        bot.api,
-        {
-          title: post.title,
-          description: post.intro,
-          coverUrl: cover ?? null,
-          sourceLinks: Object.values(post.sections)
-            .flat()
-            .map(({ url, headline }) => ({ url, label: headline })),
-          linkFor: (blogId) => `${CONFIG.BLOG_PUBLIC_URL.replace(/\/$/, "")}/post/${blogId}`,
-          dress: async () => ({
-            rubric: ChannelRubric.Digest,
-            why: "",
-            coverTitle: post.title,
-            coverFact: "",
-          }),
-        },
-        postId,
-      );
-    } catch (err) {
-      const message = err instanceof Error ? err.message : String(err);
-      await notify(`⚠️ Дайджест опубликован, но не запостился в канал: ${message}`);
-    }
+    queueDigestStories(store, post);
   }
 
   async function sendPreview(post: DigestPost, ids: number[], day: string): Promise<void> {

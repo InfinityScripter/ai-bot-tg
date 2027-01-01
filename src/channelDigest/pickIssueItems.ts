@@ -1,4 +1,5 @@
 import { hrefsOf } from "../feeds/index.js";
+import { BLOG_POST_SCORE } from "./queueBlogStory.js";
 import { channelLaunchKey } from "./launchCoverage.js";
 import { linkKeysOf } from "../server/selectChannelPost.js";
 
@@ -21,7 +22,8 @@ export function linkKeysOfCandidate(candidate: Candidate): string[] {
 }
 
 /**
- * The posts that go to the writer: priority channels first, then views ÷ the
+ * The posts that go to the writer: a release or a limit reset from the blog, then
+ * priority channels, then views ÷ the
  * channel's median (refreshed by every sweep), at most two per channel. A post
  * that shares an outbound non-t.me link with one already picked, or with a
  * story an earlier issue published (`isCovered`), stays queued: the new
@@ -34,7 +36,8 @@ export function pickIssueItems(
   max: number = ISSUE_MAX_ITEMS,
 ): QueuedPost[] {
   const priority = new Set(channels.filter((c) => c.priority).map((c) => c.name.toLowerCase()));
-  const rank = (post: QueuedPost) => (priority.has(channelOf(post.candidate)) ? 1 : 0);
+  const rank = (post: QueuedPost) =>
+    Number(priority.has(channelOf(post.candidate)) || post.viewScore >= BLOG_POST_SCORE);
   const ordered = [...queue].sort(
     (a, b) => rank(b) - rank(a) || b.viewScore - a.viewScore || a.candidate.id - b.candidate.id,
   );

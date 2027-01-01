@@ -21,16 +21,15 @@ afterEach(() => {
   vi.unstubAllGlobals();
 });
 
-describe("published candidate announcements", () => {
+describe("published candidate stories", () => {
   it.each(["news", "release"])(
-    "carries checked article materials through the %s publisher to Telegram",
+    "carries checked article materials through the %s publisher to the channel queue",
     async (kind) => {
       vi.resetModules();
-      vi.stubEnv("TELEGRAM_CHANNEL_ID", "@materials");
       const { CandidateKind, CandidateState } = await import("../src/enums.js");
       const { CandidateStore } = await import("../src/store/index.js");
       const { publishClaimedCandidate } = await import("../src/bot/candidateActions.js");
-      const { crossPostToChannel } = await import("../src/blog/crossPost.js");
+      const { queueBlogPost } = await import("../src/channelDigest/queueBlogStory.js");
       const store = new CandidateStore(":memory:");
       store.setMockOverride(true);
       try {
@@ -70,26 +69,16 @@ describe("published candidate announcements", () => {
         );
         const published = await publishClaimedCandidate(store, store.get(id)!);
         expect(store.get(id)?.state).toBe(CandidateState.Published);
-        expect(published.extracted.crossPost).toMatchObject({
+        expect(published.extracted.story).toMatchObject({
           sourceLinks: [
             { url: "https://docs.example.com/guide?lang=ru&mode=full", label: "API & SDK" },
             { url: "https://research.example.com/paper", label: "Исследование" },
           ],
           coverUrl: "http://localhost:7272/cover.jpg",
         });
-        const sendPhoto = vi.fn(async () => ({ message_id: 1 }));
-        const sendMessage = vi.fn(async () => ({ message_id: 2 }));
-        const api = { sendPhoto, sendMessage } as unknown as import("grammy").Api;
-        await crossPostToChannel(api, published.extracted.crossPost!, published.postId);
-        expect(sendPhoto).toHaveBeenCalledWith(
-          "@materials",
-          expect.anything(),
-          expect.objectContaining({
-            parse_mode: "HTML",
-            caption: expect.stringContaining(
-              '<a href="https://docs.example.com/guide?lang=ru&amp;mode=full">API &amp; SDK</a>',
-            ),
-          }),
+        queueBlogPost(store, store.get(id)!, published.extracted, published.postId);
+        expect(store.channelQueue.list()[0]?.candidate.sourceHtml).toContain(
+          '<a href="https://docs.example.com/guide?lang=ru&amp;mode=full">API &amp; SDK</a>',
         );
       } finally {
         store.close();

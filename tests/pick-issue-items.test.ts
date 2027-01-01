@@ -3,6 +3,7 @@ import { it, expect, describe, afterEach, beforeEach } from "vitest";
 import { CandidateKind } from "../src/enums.js";
 import { CandidateStore } from "../src/store/index.js";
 import { pickIssueItems } from "../src/channelDigest/pickIssueItems.js";
+import { BLOG_POST_SCORE } from "../src/channelDigest/queueBlogStory.js";
 
 import type { SourceChannel } from "../src/feeds/index.js";
 
@@ -55,6 +56,27 @@ describe("pickIssueItems", () => {
     queue("Pri", 1, 0.5);
     queue("other", 1, 3);
     expect(picked()).toEqual(["tg:pri/1", "tg:reg/1", "tg:other/1"]);
+  });
+
+  it("opens with a release from the blog and drops a channel post about the same launch", () => {
+    const title = "OpenAI представила GPT-6.2 Terra";
+    queue("Pri", 1, 5, "Другая новость");
+    queue("Pri", 2, 6, "Пересказ анонса", title);
+    store.channelQueue.add(
+      {
+        dedupKey: "blog:post-1",
+        url: "https://openai.com/terra",
+        title,
+        // An article retells the vendor's tests, a channel post like this would count as a review.
+        snippet: "Разработчики проверили модель на своих задачах.",
+        feedTitle: "OpenAI",
+        imageUrl: null,
+        imageUrls: [],
+        publishedAt: Date.now(),
+      },
+      BLOG_POST_SCORE,
+    );
+    expect(picked()).toEqual(["blog:post-1", "tg:pri/1"]);
   });
 
   it("takes at most two posts from one channel", () => {

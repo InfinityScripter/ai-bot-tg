@@ -48,7 +48,7 @@ afterEach(() => {
   vi.clearAllMocks();
 });
 
-it("previews actual API mapper → candidate → real rewrite finalizer/gate → one blog POST and one channel card", async () => {
+it("previews actual API mapper → candidate → real rewrite finalizer/gate → one blog POST, and the channel gets it in the next issue", async () => {
   const posts: BlogPostBody[] = [];
   vi.stubGlobal(
     "fetch",
@@ -110,13 +110,12 @@ it("previews actual API mapper → candidate → real rewrite finalizer/gate →
     const channel = telegram.filter(
       ({ payload }) => payload.chat_id === "@local-whenreset-preview",
     );
-    expect(channel).toHaveLength(1);
-    expect(channel[0]?.payload.caption ?? channel[0]?.payload.text).toContain(
-      "/post/local-preview",
-    );
+    expect(channel).toEqual([]);
+    const [queued] = store.channelQueue.list();
+    expect(queued?.candidate.sourceHtml).toContain("/post/local-preview");
     if (process.env.WHENRESET_LIVE === "1") {
       console.log(
-        `[whenreset-preview] ${JSON.stringify({ source: item.url, post: posts[0], channel: channel[0]?.payload.caption ?? channel[0]?.payload.text })}`,
+        `[whenreset-preview] ${JSON.stringify({ source: item.url, post: posts[0], queued: queued?.candidate.sourceHtml })}`,
       );
     }
   } finally {
